@@ -1,0 +1,13 @@
+{
+  "appId": "com.nostrum15.horror",
+  "appName": "NOSTRUM-15",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#04070c"
+  }
+}

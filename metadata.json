@@ -1,0 +1,6 @@
+{
+  "name": "Ashen Village",
+  "description": "A 3D first-person zombie survival-horror village adventure with relics, lanterns, weapons, and boss battle.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
