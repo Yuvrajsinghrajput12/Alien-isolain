@@ -14,6 +14,7 @@ import {
 } from './shipSectorBuilder';
 import { buildSpaceSuitRig, type SpaceSuitRig } from './spaceSuit';
 import { buildFlamethrowerRig, type FlamethrowerRig } from './flamethrowerRig';
+import { buildRpgRig, type RpgRig } from './rpgRig';
 import { createSpaceTextures, type SpaceTextures } from './textures';
 import {
   getStageConfig,
@@ -29,6 +30,7 @@ import {
   type GraphicsQuality,
   type HudSnapshot,
   type TrackerBlip,
+  type WeaponType,
 } from './types';
 
 function detectSoftwareGl(): boolean {
@@ -69,6 +71,39 @@ interface SparkParticle {
   life: number;
 }
 
+interface RocketEntity {
+  group: THREE.Group;
+  light: THREE.PointLight;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  life: number;
+}
+
+interface ShockwaveEntity {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  light: THREE.PointLight;
+  life: number;
+  maxLife: number;
+}
+
+interface FirePatch {
+  sprite: THREE.Sprite;
+  mat: THREE.SpriteMaterial;
+  pos: THREE.Vector3;
+  life: number;
+  maxLife: number;
+  baseScale: number;
+  seed: number;
+}
+
+interface DebrisChunk {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  rotVel: THREE.Vector3;
+  settled: boolean;
+}
+
 const STAND_EYE = 1.72;
 const CROUCH_EYE = 1.06;
 const _forward = new THREE.Vector3();
@@ -94,6 +129,7 @@ export class NostrumSpaceEngine {
   private hemiLight!: THREE.HemisphereLight;
   private suitRig!: SpaceSuitRig;
   private flamerRig!: FlamethrowerRig;
+  private rpgRig!: RpgRig;
   private alienRig!: XenomorphRig;
   private flashlight!: THREE.SpotLight;
   private flCone!: THREE.Mesh;
@@ -110,6 +146,13 @@ export class NostrumSpaceEngine {
   // Game State
   private phase: GamePhase = 'TITLE';
   private cameraMode: CameraMode = 'tpp';
+  private weapon: WeaponType = 'rpg';
+  private rpgAmmo = 10;
+  private rpgCooldown = 0;
+  private rpgRecoil = 0;
+  private rpgReloadPlayed = true;
+  private muzzleFlashLight!: THREE.PointLight;
+  private muzzleFlashIntensity = 0;
   private tppCamDist = 2.48;
   private playerPos = new THREE.Vector3(0, 0, -6);
   private eyeY = STAND_EYE;
@@ -156,6 +199,27 @@ export class NostrumSpaceEngine {
 
   // Active VFX Entities
   private activeFlares: FlareEntity[] = [];
+  private activeRockets: RocketEntity[] = [];
+  private activeShockwaves: ShockwaveEntity[] = [];
+  private scorchDecals: THREE.Mesh[] = [];
+  private activeFires: FirePatch[] = [];
+  private activeDebris: DebrisChunk[] = [];
+  private fireLightPool: THREE.PointLight[] = [];
+  private fireCrackleTimer = 0;
+  private debrisGeo = new THREE.BoxGeometry(0.28, 0.14, 0.34);
+  private debrisMat = new THREE.MeshStandardMaterial({ color: 0x26211e, roughness: 0.82, metalness: 0.55 });
+  private scorchGeo = new THREE.CircleGeometry(1.75, 16);
+  private scorchMat = new THREE.MeshBasicMaterial({
+    color: 0x090706,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+  });
+  private shockGeo = new THREE.TorusGeometry(1.0, 0.14, 10, 28);
+  private rocketBodyGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.42, 8);
+  private rocketNoseGeo = new THREE.ConeGeometry(0.072, 0.22, 8);
+  private rocketMat = new THREE.MeshStandardMaterial({ color: 0x3b4932, roughness: 0.45, metalness: 0.55 });
+  private rocketGlowMat = new THREE.MeshBasicMaterial({ color: 0xffc857 });
   private flameParticles: FlameParticle[] = [];
   private sparkParticles: SparkParticle[] = [];
   private sparkGeo = new THREE.BoxGeometry(0.035, 0.035, 0.14);
@@ -329,8 +393,26 @@ export class NostrumSpaceEngine {
     this.flamerRig.group.visible = false;
     this.camera.add(this.flamerRig.group);
 
+    // First-Person Heavy Tactical RPG-7 Rocket Launcher Viewmodel!
+    this.rpgRig = buildRpgRig();
+    this.rpgRig.group.visible = false;
+    this.camera.add(this.rpgRig.group);
+
+    // Dynamic blazing Gun Muzzle Flash Light (illuminates hero, hands & walls when firing!)
+    this.muzzleFlashLight = new THREE.PointLight(0xffb347, 0, 20, 1.35);
+    this.muzzleFlashLight.position.set(0.28, -0.15, -1.05);
+    this.camera.add(this.muzzleFlashLight);
+
+    // Pooled flickering lights for spreading corridor RPG fires (locked 60 FPS!)
+    for (let i = 0; i < 3; i++) {
+      const fl = new THREE.PointLight(0xff6b1a, 0, 18, 1.35);
+      this.scene.add(fl);
+      this.fireLightPool.push(fl);
+    }
+
     // Player Full EVA Space Suit Rig (visible in TPP!)
     this.suitRig = buildSpaceSuitRig();
+    this.suitRig.setWeapon(this.weapon);
     this.suitRig.group.visible = false;
     this.suitRig.group.traverse((o) => {
       if (o instanceof THREE.Mesh) {
@@ -502,6 +584,11 @@ export class NostrumSpaceEngine {
     this.oxygen = 100;
     this.battery = 100;
     this.fuel = 100;
+    this.rpgAmmo = 10;
+    this.rpgCooldown = 0;
+    this.rpgRecoil = 0;
+    this.weapon = 'rpg';
+    this.suitRig?.setWeapon('rpg');
     this.flares = 3;
     this.medkits = 2;
     this.crouching = false;
@@ -542,6 +629,33 @@ export class NostrumSpaceEngine {
         this.scene.remove(f.light);
       }
       this.activeFlares.length = 0;
+    }
+    for (const r of this.activeRockets) {
+      this.scene.remove(r.group);
+      this.scene.remove(r.light);
+    }
+    this.activeRockets.length = 0;
+    for (const sw of this.activeShockwaves) {
+      this.scene.remove(sw.mesh);
+      this.scene.remove(sw.light);
+      sw.mat.dispose();
+    }
+    this.activeShockwaves.length = 0;
+    for (const sc of this.scorchDecals) {
+      this.scene.remove(sc);
+    }
+    this.scorchDecals.length = 0;
+    for (const fp of this.activeFires) {
+      this.scene.remove(fp.sprite);
+      fp.mat.dispose();
+    }
+    this.activeFires.length = 0;
+    for (const db of this.activeDebris) {
+      this.scene.remove(db.mesh);
+    }
+    this.activeDebris.length = 0;
+    for (const fl of this.fireLightPool) {
+      fl.intensity = 0;
     }
 
     const sp = this.currentSector.safeSpawn;
@@ -595,6 +709,7 @@ export class NostrumSpaceEngine {
       this.phase = 'INTRO';
       this.suitRig.group.visible = true;
       this.flamerRig.group.visible = false;
+      this.rpgRig.group.visible = false;
       this.flCone.visible = false;
       this.emitHud(true);
       return;
@@ -765,7 +880,8 @@ export class NostrumSpaceEngine {
       this.pushNotice('+2 Med-Injectors added!', 'good');
     } else if (placement === 'fuel') {
       this.fuel = 100;
-      this.pushNotice('Flamethrower Fuel refilled (100%)!', 'good');
+      this.rpgAmmo += 4;
+      this.pushNotice('Flamer Fuel 100% + 4 RPG Rockets!', 'good');
     } else if (placement === 'flares') {
       this.flares += 4;
       this.pushNotice('+4 Flares added!', 'good');
@@ -804,9 +920,373 @@ export class NostrumSpaceEngine {
     this.emitHud(true);
   }
 
+  public setWeapon(w: WeaponType): void {
+    this.audio.unlock();
+    this.weapon = w;
+    this.fireHeld = false;
+    this.suitRig?.setWeapon(w);
+    this.audio.weaponSwitch(w === 'rpg');
+    this.pushNotice(
+      w === 'rpg' ? `RPG-7 Equipped (${this.rpgAmmo} Rockets)` : 'Flamethrower Equipped',
+      w === 'rpg' ? 'warn' : 'info',
+    );
+    this.emitHud(true);
+  }
+
+  public toggleWeapon(): void {
+    this.setWeapon(this.weapon === 'rpg' ? 'flamer' : 'rpg');
+  }
+
   public triggerFlamer(held: boolean): void {
     this.audio.unlock();
+    if (this.weapon === 'rpg') {
+      if (held) this.fireRpg();
+      return;
+    }
     this.fireHeld = held;
+  }
+
+  public fireRpg(): void {
+    if (this.phase !== 'PLAYING' || this.hiding || this.transitOpen) return;
+    if (this.rpgCooldown > 0) return;
+    if (this.rpgAmmo <= 0) {
+      this.pushNotice('RPG Rockets khatam! Fuel/Ammo crate lein ya Flamer use karein.', 'warn');
+      return;
+    }
+    this.audio.unlock();
+    this.rpgAmmo -= 1;
+    this.rpgCooldown = 0.85;
+    this.rpgRecoil = 1.0;
+    this.rpgReloadPlayed = false;
+    this.muzzleFlashIntensity = 26;
+    this.shakeTime = Math.max(this.shakeTime, 0.28);
+    this.noiseLevel = Math.min(100, this.noiseLevel + 95);
+    this.audio.rpgFire();
+
+    this.camera.updateMatrixWorld();
+    const isTpp = this.cameraMode === 'tpp' && !this.hiding;
+    const origin = new THREE.Vector3();
+    if (isTpp) {
+      this.suitRig.flamerMuzzle.getWorldPosition(origin);
+    } else {
+      this.rpgRig.muzzleAnchor.getWorldPosition(origin);
+    }
+    _forward.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+
+    // Front blazing muzzle blast flash puffs + sparks!
+    for (let i = 0; i < 6 && this.flameParticles.length < 130; i++) {
+      const isFlash = i < 3;
+      const mMat = new THREE.SpriteMaterial({
+        map: this.textures.smokeMap,
+        color: isFlash ? 0xfff5c0 : 0xff7b29,
+        transparent: true,
+        opacity: 0.94,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const spr = new THREE.Sprite(mMat);
+      spr.position.copy(origin);
+      const bs = isFlash ? 0.82 : 0.65;
+      spr.scale.set(bs, bs, 1);
+      this.scene.add(spr);
+      this.flameParticles.push({
+        sprite: spr,
+        mat: mMat,
+        vel: _forward.clone().multiplyScalar(6 + Math.random() * 6).add(
+          new THREE.Vector3((Math.random() - 0.5) * 3.5, (Math.random() - 0.5) * 2.5, (Math.random() - 0.5) * 3.5),
+        ),
+        life: 0.2 + Math.random() * 0.16,
+        maxLife: 0.36,
+        kind: 'fire',
+        baseScale: bs,
+      });
+    }
+
+    // Authentic RPG-7 REAR backblast smoke cone puff behind the launcher!
+    for (let i = 0; i < 4 && this.flameParticles.length < 130; i++) {
+      const bMat = new THREE.SpriteMaterial({
+        map: this.textures.smokeMap,
+        color: i === 0 ? 0xffb347 : 0xd6d3d1,
+        transparent: true,
+        opacity: i === 0 ? 0.72 : 0.55,
+        blending: i === 0 ? THREE.AdditiveBlending : THREE.NormalBlending,
+        depthWrite: false,
+      });
+      const bSpr = new THREE.Sprite(bMat);
+      bSpr.position.copy(origin).addScaledVector(_forward, -1.15);
+      const bScale = 0.75 + Math.random() * 0.45;
+      bSpr.scale.set(bScale, bScale, 1);
+      this.scene.add(bSpr);
+      this.flameParticles.push({
+        sprite: bSpr,
+        mat: bMat,
+        vel: _forward.clone().multiplyScalar(-9 - Math.random() * 6).add(
+          new THREE.Vector3((Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 1.4, (Math.random() - 0.5) * 2.2),
+        ),
+        life: 0.35 + Math.random() * 0.22,
+        maxLife: 0.55,
+        kind: 'smoke',
+        baseScale: bScale,
+      });
+    }
+
+    // Hot flying muzzle sparks!
+    for (let i = 0; i < 6 && this.sparkParticles.length < 70; i++) {
+      const spMesh = new THREE.Mesh(this.sparkGeo, i % 2 === 0 ? this.sparkMat : this.emberMat);
+      spMesh.position.copy(origin);
+      this.scene.add(spMesh);
+      this.sparkParticles.push({
+        mesh: spMesh,
+        vel: _forward.clone().multiplyScalar(14 + Math.random() * 10).add(
+          new THREE.Vector3((Math.random() - 0.5) * 5, (Math.random() - 0.2) * 3.5, (Math.random() - 0.5) * 5),
+        ),
+        life: 0.24 + Math.random() * 0.22,
+      });
+    }
+
+    const rg = new THREE.Group();
+    const body = new THREE.Mesh(this.rocketBodyGeo, this.rocketMat);
+    body.rotation.x = Math.PI / 2;
+    const nose = new THREE.Mesh(this.rocketNoseGeo, this.rocketMat);
+    nose.rotation.x = -Math.PI / 2;
+    nose.position.z = -0.3;
+    const tailFlame = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), this.rocketGlowMat);
+    tailFlame.position.z = 0.25;
+    rg.add(body, nose, tailFlame);
+    rg.position.copy(origin);
+    rg.lookAt(origin.clone().add(_forward));
+    this.scene.add(rg);
+
+    const rLight = new THREE.PointLight(0xffa933, 9.5, 16, 1.5);
+    rLight.position.copy(origin);
+    this.scene.add(rLight);
+
+    this.activeRockets.push({
+      group: rg,
+      light: rLight,
+      pos: origin.clone(),
+      vel: _forward.clone().multiplyScalar(42),
+      life: 1.55,
+    });
+
+    // Subtle upward recoil kick!
+    this.pitch = THREE.MathUtils.clamp(this.pitch + 0.045, -1.05, 1.05);
+    this.emitHud(true);
+  }
+
+  private detonateRpg(pos: THREE.Vector3): void {
+    this.audio.rpgExplode();
+    this.shakeTime = Math.max(this.shakeTime, 0.82);
+    this.noiseLevel = 100;
+
+    // 1. Expanding blazing shockwave ring + intense dynamic explosion flash light!
+    const swMat = new THREE.MeshBasicMaterial({
+      color: 0xffd27a,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const swMesh = new THREE.Mesh(this.shockGeo, swMat);
+    swMesh.rotation.x = -Math.PI / 2;
+    swMesh.position.set(pos.x, Math.max(0.28, Math.min(2.2, pos.y)), pos.z);
+    swMesh.scale.setScalar(0.5);
+    this.scene.add(swMesh);
+
+    const blastLight = new THREE.PointLight(0xff922b, 42, 34, 1.25);
+    blastLight.position.set(pos.x, Math.max(0.8, pos.y), pos.z);
+    this.scene.add(blastLight);
+
+    this.activeShockwaves.push({
+      mesh: swMesh,
+      mat: swMat,
+      light: blastLight,
+      life: 0.65,
+      maxLife: 0.65,
+    });
+
+    // 2. Persistent blackened blast scorch crater decal on steel floor (capped at 10!)
+    const scorch = new THREE.Mesh(this.scorchGeo, this.scorchMat);
+    scorch.rotation.x = -Math.PI / 2;
+    scorch.position.set(pos.x, 0.025, pos.z);
+    this.scene.add(scorch);
+    this.scorchDecals.push(scorch);
+    if (this.scorchDecals.length > 10) {
+      const old = this.scorchDecals.shift()!;
+      this.scene.remove(old);
+    }
+
+    // 3. Massive fireball + scorching smoke cloud puffs!
+    const puffCount = this.isMobileDevice ? 14 : 22;
+    for (let i = 0; i < puffCount && this.flameParticles.length < 130; i++) {
+      const isFire = i < puffCount * 0.6;
+      const pMat = new THREE.SpriteMaterial({
+        map: this.textures.smokeMap,
+        color: isFire ? (i % 2 === 0 ? 0xfff3b0 : 0xff6b22) : 0x2a2625,
+        transparent: true,
+        opacity: isFire ? 0.96 : 0.72,
+        blending: isFire ? THREE.AdditiveBlending : THREE.NormalBlending,
+        depthWrite: false,
+      });
+      const spr = new THREE.Sprite(pMat);
+      spr.position.set(
+        pos.x + (Math.random() - 0.5) * 1.1,
+        Math.max(0.35, pos.y + (Math.random() - 0.5) * 0.8),
+        pos.z + (Math.random() - 0.5) * 1.1,
+      );
+      const baseScale = isFire ? 1.15 + Math.random() * 1.2 : 1.7 + Math.random() * 1.5;
+      spr.scale.set(baseScale, baseScale, 1);
+      this.scene.add(spr);
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (isFire ? 3.5 : 2.2) + Math.random() * 7.5;
+      this.flameParticles.push({
+        sprite: spr,
+        mat: pMat,
+        vel: new THREE.Vector3(Math.cos(ang) * spd, 1.5 + Math.random() * 5.2, Math.sin(ang) * spd),
+        life: 0.48 + Math.random() * 0.75,
+        maxLife: 1.2,
+        kind: isFire ? 'fire' : 'smoke',
+        baseScale,
+      });
+    }
+
+    // 4. Molten shrapnel / hot sparks scattering across the corridor!
+    const sparkCount = this.isMobileDevice ? 12 : 20;
+    for (let i = 0; i < sparkCount && this.sparkParticles.length < 70; i++) {
+      const m = new THREE.Mesh(this.sparkGeo, i % 2 === 0 ? this.sparkMat : this.emberMat);
+      m.position.set(pos.x, Math.max(0.4, pos.y), pos.z);
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 6 + Math.random() * 13;
+      this.scene.add(m);
+      this.sparkParticles.push({
+        mesh: m,
+        vel: new THREE.Vector3(Math.cos(ang) * spd, 2.5 + Math.random() * 8.5, Math.sin(ang) * spd),
+        life: 0.55 + Math.random() * 0.65,
+      });
+    }
+
+    // 5. SPREADING CORRIDOR INFERNO! (8 lingering burning fire patches across the blast area!)
+    const fireCount = this.isMobileDevice ? 6 : 9;
+    for (let i = 0; i < fireCount; i++) {
+      const r = i === 0 ? 0.2 : 1.1 + Math.random() * 4.4;
+      const a = Math.random() * Math.PI * 2;
+      const fx = pos.x + Math.cos(a) * r;
+      const fz = pos.z + Math.sin(a) * r;
+      const fMat = new THREE.SpriteMaterial({
+        map: this.textures.smokeMap,
+        color: i % 3 === 0 ? 0xffe066 : i % 2 === 0 ? 0xff6b1a : 0xff4500,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const fSpr = new THREE.Sprite(fMat);
+      const baseScale = 1.15 + Math.random() * 1.15;
+      fSpr.position.set(fx, baseScale * 0.44, fz);
+      fSpr.scale.set(baseScale, baseScale * 1.35, 1);
+      this.scene.add(fSpr);
+      this.activeFires.push({
+        sprite: fSpr,
+        mat: fMat,
+        pos: new THREE.Vector3(fx, 0, fz),
+        life: 10 + Math.random() * 5,
+        maxLife: 14,
+        baseScale,
+        seed: Math.random() * 100,
+      });
+    }
+    // Cap active fire patches so mobile FPS stays locked at 60!
+    while (this.activeFires.length > 26) {
+      const old = this.activeFires.shift()!;
+      this.scene.remove(old.sprite);
+      old.mat.dispose();
+    }
+    this.audio.fireCrackle();
+
+    // 6. Shattered Steel Wreckage & Burning Debris chunks scattered across the deck!
+    const debrisCount = this.isMobileDevice ? 8 : 14;
+    for (let i = 0; i < debrisCount; i++) {
+      const dMesh = new THREE.Mesh(this.debrisGeo, this.debrisMat);
+      const sc = 0.65 + Math.random() * 1.15;
+      dMesh.scale.set(sc, sc * (0.6 + Math.random() * 0.7), sc);
+      dMesh.position.set(pos.x, Math.max(0.45, pos.y), pos.z);
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 4 + Math.random() * 10;
+      this.scene.add(dMesh);
+      this.activeDebris.push({
+        mesh: dMesh,
+        vel: new THREE.Vector3(Math.cos(ang) * spd, 2.8 + Math.random() * 6.5, Math.sin(ang) * spd),
+        rotVel: new THREE.Vector3((Math.random() - 0.5) * 11, (Math.random() - 0.5) * 11, (Math.random() - 0.5) * 11),
+        settled: false,
+      });
+    }
+    while (this.activeDebris.length > 36) {
+      const old = this.activeDebris.shift()!;
+      this.scene.remove(old.mesh);
+    }
+
+    // 7. Blow Open Nearby Hydraulic Blast Doors off their locks!
+    for (const d of this.currentSector.doors) {
+      if (!d.open && Math.hypot(d.x - pos.x, d.z - pos.z) < 10.5) {
+        d.open = true;
+        d.statusMat.color.setHex(0xef4444);
+      }
+    }
+
+    // 8. Chain-Reaction Explosion! Uncollected Fuel crates near the blast EXPLODE TOO!
+    const chainCrates: THREE.Vector3[] = [];
+    for (const p of this.currentSector.pickups) {
+      if (!p.collected && p.kind === 'fuel' && Math.hypot(p.x - pos.x, p.z - pos.z) < 9.5) {
+        p.collected = true;
+        p.mesh.visible = false;
+        chainCrates.push(new THREE.Vector3(p.x, 0.7, p.z));
+      }
+    }
+
+    // 9. MASSIVE 13.5m Splash Destruction against Lead Alien + Pack Extras!
+    let hitCount = 0;
+    const blastRadius = 13.5;
+    const leadDist = Math.hypot(this.alienPos.x - pos.x, this.alienPos.z - pos.z);
+    if (leadDist < blastRadius) {
+      hitCount += 1;
+      const awayZ = this.alienPos.z <= this.playerPos.z ? -1 : 1;
+      this.alienPos.z = Math.max(-this.currentSector.lengthM + 8, Math.min(-10, this.alienPos.z + awayZ * 18));
+      this.alienState = 'RETREATING';
+      this.alienTimer = 9.0;
+      this.alienStunTimer = 0;
+      this.alienRig.group.position.copy(this.alienPos);
+      this.audio.alienShriek(1.0);
+    }
+    for (const ex of this.extraAliens) {
+      if (!ex.rig.group.visible) continue;
+      const ed = Math.hypot(ex.pos.x - pos.x, ex.pos.z - pos.z);
+      if (ed < blastRadius) {
+        hitCount += 1;
+        const awayZ = ex.pos.z <= this.playerPos.z ? -1 : 1;
+        ex.pos.z = Math.max(-this.currentSector.lengthM + 8, Math.min(-10, ex.pos.z + awayZ * 18));
+        ex.state = 'RETREATING';
+        ex.timer = 9.0;
+        ex.stun = 0;
+        ex.rig.group.position.copy(ex.pos);
+      }
+    }
+    if (hitCount > 0) {
+      this.pushNotice(`INFERNO BLAST! ${hitCount} Alien BURNED Back!`, 'good');
+    } else if (chainCrates.length > 0) {
+      this.pushNotice(`CHAIN EXPLOSION! ${chainCrates.length} Fuel Crate Ignited!`, 'warn');
+    } else {
+      this.pushNotice('AREA ON FIRE! Corridor engulfed in flames!', 'warn');
+    }
+
+    // Trigger secondary chain-reaction blasts slightly after!
+    for (const cp of chainCrates) {
+      window.setTimeout(() => {
+        if (!this.disposed && this.phase === 'PLAYING') {
+          this.detonateRpg(cp);
+        }
+      }, 220);
+    }
   }
 
   public setVirtualMove(x: number, y: number): void {
@@ -1015,12 +1495,22 @@ export class NostrumSpaceEngine {
     else if (e.code === 'KeyL' || e.code === 'KeyF') this.toggleFlashlight();
     else if (e.code === 'KeyM') this.toggleTracker();
     else if (e.code === 'KeyV') this.toggleCamera();
+    else if (e.code === 'Digit1') this.setWeapon('flamer');
+    else if (e.code === 'Digit2') this.setWeapon('rpg');
+    else if (e.code === 'KeyR' || e.code === 'Tab') {
+      e.preventDefault();
+      this.toggleWeapon();
+    }
     else if (e.code === 'KeyG') this.throwFlare();
     else if (e.code === 'KeyH') this.useMedkit();
     else if (e.code === 'KeyT') this.toggleTransitMenu();
     else if (e.code === 'Space' || e.code === 'KeyQ') {
       this.audio.unlock();
-      this.fireHeld = true;
+      if (this.weapon === 'rpg') {
+        this.fireRpg();
+      } else {
+        this.fireHeld = true;
+      }
     }
   }
 
@@ -1156,6 +1646,7 @@ export class NostrumSpaceEngine {
       this.flashlight.intensity = 1.4;
       this.flCone.visible = false;
       this.flamerRig.group.visible = false;
+      this.rpgRig.group.visible = false;
       // Show a SECOND lurking Alien deeper in the darkness on Title Screen!
       if (this.extraAliens[0]) {
         this.extraAliens[0].rig.group.visible = true;
@@ -1376,6 +1867,7 @@ export class NostrumSpaceEngine {
       this.suitRig.updateGait(0, false, false, false, this.flashlightOn, true, false, this.elapsed);
     }
     this.flamerRig.group.visible = false;
+    this.rpgRig.group.visible = false;
     this.flCone.visible = false;
 
     // Gentle distant stalking motion for ambient threat
@@ -1574,7 +2066,8 @@ export class NostrumSpaceEngine {
           return;
         } else if (p.kind === 'fuel') {
           this.fuel = Math.min(100, this.fuel + 45);
-          this.pushNotice('Flamethrower Fuel +45%', 'info');
+          this.rpgAmmo += 2;
+          this.pushNotice('Fuel +45% & RPG Rockets +2!', 'good');
         } else if (p.kind === 'flare') {
           this.flares += 2;
           this.pushNotice('Distraction Flares +2', 'info');
@@ -1585,8 +2078,190 @@ export class NostrumSpaceEngine {
       }
     }
 
+    // Update RPG Cooldown, Reload Audio Snap, Recoil, Muzzle Flash Light & Flying Rockets!
+    if (this.rpgCooldown > 0) {
+      this.rpgCooldown = Math.max(0, this.rpgCooldown - dt);
+      if (!this.rpgReloadPlayed && this.rpgCooldown < 0.36 && this.rpgAmmo > 0) {
+        this.rpgReloadPlayed = true;
+        this.audio.rpgReload();
+      }
+    }
+    this.rpgRecoil = THREE.MathUtils.damp(this.rpgRecoil, 0, 9.5, dt);
+    this.muzzleFlashIntensity = THREE.MathUtils.damp(this.muzzleFlashIntensity, 0, 22, dt);
+    const flamerLit = this.weapon === 'flamer' && this.fireHeld && !this.hiding && this.fuel > 0 && !this.transitOpen;
+    this.muzzleFlashLight.intensity = flamerLit
+      ? 11 + Math.sin(this.elapsed * 48) * 3.5
+      : this.muzzleFlashIntensity;
+
+    for (let i = this.activeRockets.length - 1; i >= 0; i--) {
+      const r = this.activeRockets[i];
+      r.life -= dt;
+      r.pos.addScaledVector(r.vel, dt);
+      r.group.position.copy(r.pos);
+      r.light.position.copy(r.pos);
+
+      // Thick blazing smoke/fire exhaust trail behind the rocket!
+      if (this.flameParticles.length < 130) {
+        const tm = new THREE.SpriteMaterial({
+          map: this.textures.smokeMap,
+          color: Math.random() < 0.45 ? 0xffa938 : 0xd6d3d1,
+          transparent: true,
+          opacity: 0.65,
+          blending: Math.random() < 0.45 ? THREE.AdditiveBlending : THREE.NormalBlending,
+          depthWrite: false,
+        });
+        const sp = new THREE.Sprite(tm);
+        sp.position.copy(r.pos);
+        const bs = 0.42 + Math.random() * 0.28;
+        sp.scale.set(bs, bs, 1);
+        this.scene.add(sp);
+        this.flameParticles.push({
+          sprite: sp,
+          mat: tm,
+          vel: new THREE.Vector3((Math.random() - 0.5) * 1.1, 0.6 + Math.random() * 0.8, (Math.random() - 0.5) * 1.1),
+          life: 0.42,
+          maxLife: 0.42,
+          kind: 'smoke',
+          baseScale: bs,
+        });
+      }
+
+      const hitLead = Math.hypot(r.pos.x - this.alienPos.x, r.pos.z - this.alienPos.z) < 2.25 && r.pos.y < 3.4;
+      let hitExtra = false;
+      for (const ex of this.extraAliens) {
+        if (ex.rig.group.visible && Math.hypot(r.pos.x - ex.pos.x, r.pos.z - ex.pos.z) < 2.25 && r.pos.y < 3.4) {
+          hitExtra = true;
+          break;
+        }
+      }
+      const hitWall =
+        r.pos.y <= 0.15 ||
+        r.pos.y >= 4.4 ||
+        !this.isInsideWalkZone(r.pos.x, r.pos.z);
+
+      if (hitLead || hitExtra || hitWall || r.life <= 0) {
+        const boomPos = r.pos.clone();
+        this.scene.remove(r.group);
+        this.scene.remove(r.light);
+        this.activeRockets.splice(i, 1);
+        this.detonateRpg(boomPos);
+      }
+    }
+
+    for (let i = this.activeShockwaves.length - 1; i >= 0; i--) {
+      const sw = this.activeShockwaves[i];
+      sw.life -= dt;
+      if (sw.life <= 0) {
+        this.scene.remove(sw.mesh);
+        this.scene.remove(sw.light);
+        sw.mat.dispose();
+        this.activeShockwaves.splice(i, 1);
+        continue;
+      }
+      const prog = 1 - sw.life / sw.maxLife;
+      const sc = 0.6 + prog * 11.5;
+      sw.mesh.scale.setScalar(sc);
+      sw.mat.opacity = (1 - prog) * 0.9;
+      sw.light.intensity = (1 - prog) * 42;
+    }
+
+    // Update Spreading Corridor Fires (flickering flames, smoke plumes, Alien burn & pooled lights!)
+    this.fireCrackleTimer -= dt;
+    let closestFireDist = Infinity;
+    for (let i = this.activeFires.length - 1; i >= 0; i--) {
+      const fp = this.activeFires[i];
+      fp.life -= dt;
+      if (fp.life <= 0) {
+        this.scene.remove(fp.sprite);
+        fp.mat.dispose();
+        this.activeFires.splice(i, 1);
+        continue;
+      }
+      const fade = Math.min(1, fp.life / 2.2);
+      const flick = 0.86 + Math.sin(this.elapsed * 16 + fp.seed) * 0.18 + Math.cos(this.elapsed * 27 + fp.seed) * 0.1;
+      fp.sprite.scale.set(fp.baseScale * flick * (0.65 + fade * 0.4), fp.baseScale * 1.45 * flick * (0.65 + fade * 0.4), 1);
+      fp.sprite.position.y = fp.baseScale * 0.44 * flick * (0.65 + fade * 0.4);
+      fp.mat.opacity = 0.88 * fade;
+
+      const dp = Math.hypot(fp.pos.x - this.playerPos.x, fp.pos.z - this.playerPos.z);
+      if (dp < closestFireDist) closestFireDist = dp;
+
+      // Occasional billowing black smoke rising from burning patches
+      if (this.flameParticles.length < 130 && Math.random() < dt * 2.2) {
+        const smMat = new THREE.SpriteMaterial({
+          map: this.textures.smokeMap,
+          color: 0x292524,
+          transparent: true,
+          opacity: 0.48 * fade,
+          depthWrite: false,
+        });
+        const sm = new THREE.Sprite(smMat);
+        sm.position.set(fp.pos.x + (Math.random() - 0.5) * 0.4, 1.15, fp.pos.z + (Math.random() - 0.5) * 0.4);
+        sm.scale.setScalar(1.25);
+        this.scene.add(sm);
+        this.flameParticles.push({
+          sprite: sm,
+          mat: smMat,
+          vel: new THREE.Vector3((Math.random() - 0.5) * 0.6, 1.4 + Math.random() * 1.2, (Math.random() - 0.5) * 0.6),
+          life: 1.1,
+          maxLife: 1.1,
+          kind: 'smoke',
+          baseScale: 1.25,
+        });
+      }
+
+      // Burn any Alien that walks into the blazing fire!
+      if (this.alienState !== 'RETREATING' && Math.hypot(this.alienPos.x - fp.pos.x, this.alienPos.z - fp.pos.z) < 2.2) {
+        this.alienState = 'RETREATING';
+        this.alienTimer = 6.5;
+        this.audio.alienShriek(0.85);
+      }
+      for (const ex of this.extraAliens) {
+        if (ex.rig.group.visible && ex.state !== 'RETREATING' && Math.hypot(ex.pos.x - fp.pos.x, ex.pos.z - fp.pos.z) < 2.2) {
+          ex.state = 'RETREATING';
+          ex.timer = 6.5;
+        }
+      }
+    }
+
+    // Update 3 pooled flickering lights onto the most recent active fires
+    for (let i = 0; i < this.fireLightPool.length; i++) {
+      const fl = this.fireLightPool[i];
+      const fp = this.activeFires[this.activeFires.length - 1 - i * 2];
+      if (fp) {
+        fl.position.set(fp.pos.x, 1.3, fp.pos.z);
+        fl.intensity = (9 + Math.sin(this.elapsed * 21 + fp.seed) * 3.5) * Math.min(1, fp.life / 2.2);
+      } else {
+        fl.intensity = 0;
+      }
+    }
+    if (closestFireDist < 16 && this.fireCrackleTimer <= 0) {
+      this.fireCrackleTimer = 1.15 + Math.random() * 0.6;
+      this.audio.fireCrackle();
+    }
+
+    // Update shattered burning steel wreckage chunks bouncing across the corridor!
+    for (const db of this.activeDebris) {
+      if (db.settled) continue;
+      db.vel.y -= 18 * dt;
+      db.mesh.position.addScaledVector(db.vel, dt);
+      db.mesh.rotation.x += db.rotVel.x * dt;
+      db.mesh.rotation.y += db.rotVel.y * dt;
+      db.mesh.rotation.z += db.rotVel.z * dt;
+      if (db.mesh.position.y <= 0.1) {
+        db.mesh.position.y = 0.1;
+        db.vel.y = Math.abs(db.vel.y) * 0.34;
+        db.vel.x *= 0.62;
+        db.vel.z *= 0.62;
+        db.rotVel.multiplyScalar(0.6);
+        if (Math.hypot(db.vel.x, db.vel.z) < 0.25 && Math.abs(db.vel.y) < 0.5) {
+          db.settled = true;
+        }
+      }
+    }
+
     // Flamethrower burst! (Repels the Alien into ceiling vents!)
-    if (this.fireHeld && !this.hiding && this.fuel > 0 && !this.transitOpen) {
+    if (this.weapon === 'flamer' && this.fireHeld && !this.hiding && this.fuel > 0 && !this.transitOpen) {
       this.fuel = Math.max(0, this.fuel - dt * 26);
       this.noiseLevel = Math.min(100, this.noiseLevel + dt * 60);
       if (Math.random() < 0.35) this.audio.flamethrowerBurst();
@@ -1767,9 +2442,10 @@ export class NostrumSpaceEngine {
     _euler.set(this.pitch, this.yaw, 0, 'YXZ');
     this.camera.quaternion.setFromEuler(_euler);
 
-    // Update First-Person Flamethrower Viewmodel (inertia sway, walk bob, sprint tilt, recoil & pilot light!)
+    // Update First-Person Weapon Viewmodel (Flamethrower OR RPG-7 Rocket Launcher!)
     const showFppGun = !isTpp && !this.hiding && this.phase === 'PLAYING';
-    this.flamerRig.group.visible = showFppGun;
+    this.flamerRig.group.visible = showFppGun && this.weapon === 'flamer';
+    this.rpgRig.group.visible = showFppGun && this.weapon === 'rpg';
     const yawVel = (this.yaw - this.prevYaw) / Math.max(0.008, dt);
     const pitchVel = (this.pitch - this.prevPitch) / Math.max(0.008, dt);
     this.prevYaw = this.yaw;
@@ -1780,14 +2456,24 @@ export class NostrumSpaceEngine {
       moving,
       sprinting: this.sprinting,
       crouching: this.crouching,
-      firing: this.fireHeld && !this.hiding && !this.transitOpen,
+      firing: this.weapon === 'flamer' && this.fireHeld && !this.hiding && !this.transitOpen,
       fuel01: this.fuel / 100,
       yawVel,
       pitchVel,
       bobTime: this.bobTime,
     });
+    this.rpgRig.update({
+      dt,
+      elapsed: this.elapsed,
+      moving,
+      sprinting: this.sprinting,
+      bobTime: this.bobTime,
+      recoil: this.rpgRecoil,
+      hasAmmo: this.rpgAmmo > 0,
+      reloadProgress: this.rpgCooldown > 0 ? 1 - this.rpgCooldown / 0.85 : 1,
+    });
 
-    if (this.fireHeld && !this.hiding && this.fuel > 0 && !this.transitOpen) {
+    if (this.weapon === 'flamer' && this.fireHeld && !this.hiding && this.fuel > 0 && !this.transitOpen) {
       // Subtle physical camera vibration while spraying pressurized napalm!
       this.pitch = THREE.MathUtils.clamp(this.pitch + (Math.random() - 0.35) * 0.0022, -1.05, 1.05);
     }
@@ -2387,6 +3073,8 @@ export class NostrumSpaceEngine {
       stagesOpen: this.stagesOpen,
       graphicsQuality: this.graphicsQuality,
       touchSensitivity: this.touchSensitivity,
+      weapon: this.weapon,
+      rpgAmmo: this.rpgAmmo,
     });
   }
 
@@ -2404,7 +3092,19 @@ export class NostrumSpaceEngine {
     this.resizeObs.disconnect();
     this.currentSector?.dispose();
     this.flamerRig?.dispose();
+    this.rpgRig?.dispose();
     for (const p of this.flameParticles) p.mat.dispose();
+    for (const sw of this.activeShockwaves) sw.mat.dispose();
+    this.scorchGeo.dispose();
+    this.scorchMat.dispose();
+    this.debrisGeo.dispose();
+    this.debrisMat.dispose();
+    for (const fp of this.activeFires) fp.mat.dispose();
+    this.shockGeo.dispose();
+    this.rocketBodyGeo.dispose();
+    this.rocketNoseGeo.dispose();
+    this.rocketMat.dispose();
+    this.rocketGlowMat.dispose();
     this.sparkGeo.dispose();
     this.sparkMat.dispose();
     this.emberMat.dispose();

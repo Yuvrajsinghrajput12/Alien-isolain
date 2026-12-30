@@ -158,8 +158,11 @@ export interface HudSnapshot {
   trackerBlips: TrackerBlip[];
   graphicsQuality: GraphicsQuality;
   touchSensitivity: number;
+  weapon: WeaponType;
+  rpgAmmo: number;
 }
 
+export type WeaponType = 'flamer' | 'rpg';
 export type GraphicsQuality = 'smooth' | 'balanced' | 'hdr';
 
 export interface MiniMapRoom {

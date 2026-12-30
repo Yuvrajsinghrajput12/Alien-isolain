@@ -15,6 +15,7 @@ export interface SpaceSuitRig {
   flamerMuzzle: THREE.Object3D;
   headlampLensMat: THREE.MeshBasicMaterial;
   trackerScreenMat: THREE.MeshBasicMaterial;
+  setWeapon: (weapon: 'flamer' | 'rpg') => void;
   updateGait: (
     bobTime: number,
     moving: boolean,
@@ -523,6 +524,37 @@ export function buildSpaceSuitRig(): SpaceSuitRig {
   flamer.add(fBarrel, fLamp, flamerMuzzle);
   rArm.elbow.add(flamer);
 
+  // Right Shoulder/Hand: Heavy Tactical RPG-7 Rocket Launcher!
+  const rpgGroup = new THREE.Group();
+  rpgGroup.position.set(0.06, -0.14, 0.1);
+  const rpgOlive = new THREE.MeshStandardMaterial({ color: 0x3b4932, roughness: 0.58, metalness: 0.35 });
+  const rpgWood = new THREE.MeshStandardMaterial({ color: 0x6b3f20, roughness: 0.72, metalness: 0.08 });
+  const rpgBrass = new THREE.MeshStandardMaterial({ color: 0xc2933e, roughness: 0.32, metalness: 0.86 });
+  const rpgTube = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 1.05, 10), steelMat);
+  rpgTube.rotation.x = Math.PI / 2;
+  rpgTube.position.z = 0.08;
+  const rpgShield = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.36, 10), rpgWood);
+  rpgShield.rotation.x = Math.PI / 2;
+  rpgShield.position.z = 0.06;
+  const rpgFlare = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.036, 0.2, 10), steelMat);
+  rpgFlare.rotation.x = Math.PI / 2;
+  rpgFlare.position.z = -0.48;
+  const rpgHead = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), rpgOlive);
+  rpgHead.scale.set(1, 1, 1.85);
+  rpgHead.position.z = 0.68;
+  const rpgTip = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.008, 0.075, 8), rpgBrass);
+  rpgTip.rotation.x = Math.PI / 2;
+  rpgTip.position.z = 0.8;
+  rpgGroup.add(rpgTube, rpgShield, rpgFlare, rpgHead, rpgTip);
+  rArm.elbow.add(rpgGroup);
+  flamer.visible = false;
+  rpgGroup.visible = true;
+
+  const setWeapon = (weapon: 'flamer' | 'rpg') => {
+    flamer.visible = weapon === 'flamer';
+    rpgGroup.visible = weapon === 'rpg';
+  };
+
   bodyRoot.add(lArm.shoulder, rArm.shoulder);
 
   const updateGait = (
@@ -575,6 +607,7 @@ export function buildSpaceSuitRig(): SpaceSuitRig {
     flamerMuzzle,
     headlampLensMat,
     trackerScreenMat,
+    setWeapon,
     updateGait,
   };
 }

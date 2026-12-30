@@ -281,9 +281,58 @@ export class SpaceHorrorAudio {
   }
 
   public flamethrowerBurst(): void {
-    this.noise(380, 0.85, 0.32, 0.18, 'lowpass', 0, 0.18);
-    this.noise(1200, 1.1, 0.22, 0.1, 'bandpass');
-    this.tone(88, 52, 0.26, 'sawtooth', 0.065);
+    // Rich pressurized gas valve hiss + roaring jet flame crackle
+    this.noise(340, 0.85, 0.34, 0.22, 'lowpass', 0, 0.24);
+    this.noise(1150, 1.05, 0.26, 0.14, 'bandpass', 0, 0.2);
+    this.noise(2400, 1.8, 0.14, 0.06, 'highpass', 0.02);
+    this.tone(86, 48, 0.28, 'sawtooth', 0.085);
+  }
+
+  public weaponSwitch(toRpg: boolean): void {
+    // Heavy tactical metal slide / lock clack
+    this.tone(toRpg ? 185 : 290, toRpg ? 96 : 165, 0.11, 'square', 0.065, 0, 0.22);
+    this.noise(toRpg ? 1450 : 1950, 2.8, 0.09, 0.095, 'bandpass', 0.02, 0.22);
+    this.tone(toRpg ? 420 : 540, toRpg ? 260 : 380, 0.045, 'triangle', 0.055, 0.08);
+  }
+
+  public rpgReload(): void {
+    // Crisp metallic tube clack -> warhead slide-in -> spring lock snap
+    this.noise(1600, 3.0, 0.08, 0.085, 'bandpass', 0, 0.24);
+    this.tone(240, 120, 0.12, 'triangle', 0.08, 0.05, 0.22);
+    this.tone(620, 410, 0.055, 'square', 0.05, 0.2, 0.25);
+    this.noise(2100, 3.6, 0.05, 0.09, 'highpass', 0.21, 0.2);
+  }
+
+  public rpgFire(): void {
+    // Layer 1: Crisp firing-pin metallic snap
+    this.noise(2900, 3.2, 0.045, 0.16, 'highpass', 0, 0.25);
+    // Layer 2: Heavy pneumatic RPG tube THUMP punch
+    this.tone(162, 30, 0.34, 'sine', 0.42, 0, 0.4);
+    this.tone(118, 38, 0.28, 'triangle', 0.28, 0, 0.38);
+    // Layer 3: Blazing rocket booster ignition roar + whistling rush down steel corridor
+    this.noise(880, 0.85, 0.78, 0.28, 'bandpass', 0.01, 0.58);
+    this.noise(2100, 1.5, 0.55, 0.16, 'highpass', 0.03, 0.45);
+    this.tone(480, 210, 0.48, 'sawtooth', 0.055, 0.04, 0.52);
+  }
+
+  public rpgExplode(): void {
+    // Dual-stage earth-shaking sub-bass shockwave BOOM
+    this.tone(98, 16, 1.25, 'sine', 0.5, 0, 0.72);
+    this.tone(58, 14, 1.1, 'sawtooth', 0.22, 0, 0.68);
+    // Roaring fiery blast wave
+    this.noise(210, 0.6, 1.38, 0.4, 'lowpass', 0, 0.78);
+    this.noise(920, 1.2, 0.85, 0.25, 'bandpass', 0.03, 0.72);
+    // Steel bulkhead metallic shrapnel ring & echoing debris rattle
+    this.noise(2700, 3.1, 0.42, 0.12, 'highpass', 0.22, 0.62);
+    this.noise(1800, 2.7, 0.52, 0.09, 'bandpass', 0.44, 0.66);
+    this.tone(190, 62, 0.35, 'triangle', 0.09, 0.32, 0.6);
+  }
+
+  public fireCrackle(): void {
+    // Low roaring inferno bed + crisp popping flame crackles
+    this.noise(280, 0.85, 0.65, 0.14, 'lowpass', 0, 0.35);
+    this.noise(2400 + Math.random() * 600, 3.2, 0.07, 0.09, 'highpass', 0.05 + Math.random() * 0.12);
+    this.noise(1900 + Math.random() * 500, 2.8, 0.08, 0.075, 'bandpass', 0.22 + Math.random() * 0.18);
   }
 
   public flareIgnite(): void {

@@ -12,6 +12,7 @@ import {
   Pause,
   Play,
   Radar,
+  Rocket,
   RotateCcw,
   ShoppingBag,
   Sparkles,
@@ -88,6 +89,8 @@ const INITIAL_HUD: HudSnapshot = {
   trackerBlips: [],
   graphicsQuality: 'balanced',
   touchSensitivity: 1.25,
+  weapon: 'rpg',
+  rpgAmmo: 10,
 };
 
 function formatTime(sec: number): string {
@@ -846,14 +849,33 @@ export function App() {
               </button>
               <button
                 type="button"
+                onClick={() => engineRef.current?.toggleWeapon()}
+                title="Switch Weapon: RPG-7 / Flamer (R / Tab / 1 / 2)"
+                className="flex h-11 cursor-pointer items-center gap-1 rounded-sm border px-2.5 text-[11px] font-mono-num font-bold uppercase whitespace-nowrap"
+                style={{
+                  borderColor: hud.weapon === 'rpg' ? '#f87171' : '#f59e0b',
+                  backgroundColor: hud.weapon === 'rpg' ? 'rgba(127, 29, 29, 0.72)' : 'rgba(120, 53, 15, 0.65)',
+                  color: hud.weapon === 'rpg' ? '#fecaca' : '#fde68a',
+                }}
+              >
+                {hud.weapon === 'rpg' ? <Rocket size={14} /> : <Flame size={14} />}
+                {hud.weapon === 'rpg' ? `RPG ${hud.rpgAmmo}` : 'FLM'}
+              </button>
+              <button
+                type="button"
                 onPointerDown={() => engineRef.current?.triggerFlamer(true)}
                 onPointerUp={() => engineRef.current?.triggerFlamer(false)}
                 onPointerLeave={() => engineRef.current?.triggerFlamer(false)}
                 onPointerCancel={() => engineRef.current?.triggerFlamer(false)}
-                className="flex h-11 cursor-pointer items-center gap-1.5 rounded-sm border border-amber-400/60 bg-amber-600/85 px-4 text-xs font-bold tracking-wider text-slate-950 uppercase whitespace-nowrap active:bg-amber-400"
+                className="flex h-11 cursor-pointer items-center gap-1.5 rounded-sm border px-4 text-xs font-bold tracking-wider uppercase whitespace-nowrap"
+                style={{
+                  borderColor: hud.weapon === 'rpg' ? '#fca5a5' : '#fbbf24',
+                  backgroundColor: hud.weapon === 'rpg' ? '#dc2626' : '#d97706',
+                  color: hud.weapon === 'rpg' ? '#fef2f2' : '#0f172a',
+                }}
               >
-                <Flame size={15} />
-                Flamer
+                {hud.weapon === 'rpg' ? <Rocket size={15} /> : <Flame size={15} />}
+                {hud.weapon === 'rpg' ? 'FIRE RPG' : 'Flamer'}
               </button>
             </div>
           </div>
