@@ -43,6 +43,575 @@
   font-variant-numeric: tabular-nums;
 }
 
+@keyframes mg-emblem-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.72) translateY(10px);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(1.04) translateY(0);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  100% {
+    opacity: 0.92;
+    transform: scale(1.08) translateY(-6px);
+  }
+}
+
+@keyframes mg-word-in {
+  0% {
+    opacity: 0;
+    letter-spacing: 0.08em;
+    transform: translateY(14px);
+  }
+  40% {
+    opacity: 1;
+    letter-spacing: 0.28em;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 1;
+    letter-spacing: 0.36em;
+    transform: translateY(0);
+  }
+}
+
+@keyframes mg-sheen {
+  0% {
+    transform: translateX(-140%) skewX(-22deg);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.75;
+  }
+  70% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateX(240%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes mg-title-slam {
+  0% {
+    opacity: 0;
+    transform: scale(1.22);
+    letter-spacing: 0.34em;
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1);
+    letter-spacing: 0.16em;
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    letter-spacing: 0.2em;
+  }
+}
+
+@keyframes mg-load-fill {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes mg-spin-slow {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes mg-spin-rev {
+  0% {
+    transform: rotate(360deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes mg-flare-line {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.05);
+  }
+  35% {
+    opacity: 0.95;
+    transform: scaleX(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1.45);
+  }
+}
+
+@keyframes mg-ember-rise {
+  0% {
+    transform: translateY(20px) scale(0.6);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(-220px) scale(1.1);
+    opacity: 0;
+  }
+}
+
+@keyframes mg-horror-flicker {
+  0%, 18%, 22%, 62%, 65%, 100% {
+    opacity: 1;
+  }
+  20%, 63% {
+    opacity: 0.58;
+  }
+}
+
+@keyframes mg-emblem-epic {
+  0% {
+    opacity: 0;
+    transform: scale(0.38) rotate(-14deg);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(1.1) rotate(3deg);
+  }
+  44% {
+    opacity: 1;
+    transform: scale(0.98) rotate(0deg);
+  }
+  72% {
+    opacity: 1;
+    transform: scale(1.03) rotate(0deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes mg-shockwave {
+  0% {
+    opacity: 0.92;
+    transform: scale(0.28);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.85);
+  }
+}
+
+@keyframes mg-divider-expand {
+  0% {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes mg-sub-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(12px);
+    letter-spacing: 0.14em;
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    letter-spacing: 0.38em;
+  }
+}
+
+@keyframes mg-glitch-r {
+  0%, 7%, 14%, 52%, 57%, 100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
+  }
+  3%, 54% {
+    opacity: 0.78;
+    transform: translate3d(-5px, -1px, 0);
+  }
+  10%, 55% {
+    opacity: 0.55;
+    transform: translate3d(4px, 1px, 0);
+  }
+}
+
+@keyframes mg-glitch-c {
+  0%, 8%, 16%, 53%, 58%, 100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
+  }
+  4%, 54% {
+    opacity: 0.65;
+    transform: translate3d(5px, 1px, 0);
+  }
+  12%, 56% {
+    opacity: 0.45;
+    transform: translate3d(-4px, -1px, 0);
+  }
+}
+
+@keyframes mg-scan-beam {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.5;
+  }
+  82% {
+    opacity: 0.5;
+  }
+  100% {
+    transform: translateY(100vh);
+    opacity: 0;
+  }
+}
+
+@keyframes mg-shake-hit {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  12% {
+    transform: translate3d(-6px, 4px, 0);
+  }
+  26% {
+    transform: translate3d(6px, -3px, 0);
+  }
+  40% {
+    transform: translate3d(-4px, -2px, 0);
+  }
+  56% {
+    transform: translate3d(3px, 2px, 0);
+  }
+  72% {
+    transform: translate3d(-2px, 1px, 0);
+  }
+}
+
+@keyframes mg-word-slam {
+  0% {
+    opacity: 0;
+    transform: scale(1.38) translateY(8px);
+    letter-spacing: 0.12em;
+  }
+  28% {
+    opacity: 1;
+    transform: scale(0.98) translateY(0);
+    letter-spacing: 0.24em;
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+    letter-spacing: 0.26em;
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.03) translateY(0);
+    letter-spacing: 0.36em;
+  }
+}
+
+@keyframes mg-text-sheen {
+  0% {
+    transform: translateX(-130%) skewX(-20deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.8;
+  }
+  75% {
+    opacity: 0.8;
+  }
+  100% {
+    transform: translateX(340%) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+@keyframes mg-bracket-in {
+  0% {
+    opacity: 0;
+    transform: scale(1.35);
+  }
+  100% {
+    opacity: 0.85;
+    transform: scale(1);
+  }
+}
+
+@keyframes mg-ken-burns {
+  0% {
+    opacity: 0;
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+  12% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.85;
+    transform: scale(1.18) translate3d(-1.5%, -1%, 0);
+  }
+}
+
+@keyframes mg-hero-zoom {
+  0% {
+    opacity: 0;
+    transform: scale(1.22) translate3d(0, 12px, 0);
+  }
+  14% {
+    opacity: 1;
+    transform: scale(1.04) translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.16) translate3d(1%, -1%, 0);
+  }
+}
+
+@keyframes mg-alien-lunge {
+  0% {
+    opacity: 0;
+    transform: scale(0.9) translate3d(0, 16px, 0);
+  }
+  10% {
+    opacity: 1;
+    transform: scale(1.08) translate3d(-6px, -4px, 0);
+  }
+  24% {
+    transform: scale(1.18) translate3d(8px, 3px, 0);
+  }
+  42% {
+    transform: scale(1.26) translate3d(-5px, -5px, 0);
+  }
+  70% {
+    transform: scale(1.36) translate3d(4px, 2px, 0);
+  }
+  100% {
+    opacity: 0.95;
+    transform: scale(1.44) translate3d(0, -4px, 0);
+  }
+}
+
+@keyframes mg-strobe-red {
+  0%, 14%, 30%, 58%, 74%, 100% {
+    opacity: 0;
+  }
+  6%, 22%, 66% {
+    opacity: 0.42;
+  }
+}
+
+@keyframes mg-cut-flash {
+  0% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes mg-badge-turbo-spin {
+  0% {
+    opacity: 0;
+    transform: scale(0.28) rotate(0deg);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(0.95) rotate(160deg);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.08) rotate(680deg);
+  }
+  75% {
+    opacity: 1;
+    transform: scale(1.22) rotate(1720deg);
+  }
+  96% {
+    opacity: 1;
+    transform: scale(1.36) rotate(3240deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.9) rotate(3600deg);
+  }
+}
+
+@keyframes mg-vortex-ring {
+  0% {
+    opacity: 0;
+    transform: scale(2.4) rotate(0deg);
+  }
+  50% {
+    opacity: 0.8;
+  }
+  100% {
+    opacity: 0.95;
+    transform: scale(0.32) rotate(540deg);
+  }
+}
+
+@keyframes mg-blast-flash {
+  0% {
+    opacity: 1;
+    transform: scale(0.45);
+  }
+  20% {
+    opacity: 0.98;
+    transform: scale(1.35);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.6);
+  }
+}
+
+@keyframes mg-blast-ring {
+  0% {
+    opacity: 1;
+    transform: scale(0.18);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(4.2);
+  }
+}
+
+@keyframes mg-shard-fly {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) rotate(var(--ang, 0deg)) translateX(8px) scaleX(1.2);
+  }
+  75% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(var(--ang, 0deg)) translateX(var(--dist, 260px)) scaleX(0.35);
+  }
+}
+
+@keyframes mg-caption-in {
+  0% {
+    opacity: 0;
+    transform: translateX(-22px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes mg-broken-light {
+  0% {
+    opacity: 0.04;
+  }
+  6% {
+    opacity: 0.48;
+  }
+  8% {
+    opacity: 0.06;
+  }
+  13% {
+    opacity: 0.78;
+  }
+  17% {
+    opacity: 0.16;
+  }
+  20% {
+    opacity: 0.7;
+  }
+  26%, 48% {
+    opacity: 0.03;
+  }
+  50% {
+    opacity: 0.56;
+  }
+  52% {
+    opacity: 0.04;
+  }
+  55% {
+    opacity: 0.88;
+  }
+  61% {
+    opacity: 0.34;
+  }
+  64% {
+    opacity: 0.76;
+  }
+  70%, 86% {
+    opacity: 0.025;
+  }
+  88% {
+    opacity: 0.62;
+  }
+  91% {
+    opacity: 0.08;
+  }
+  94% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0.04;
+  }
+}
+
+@keyframes mg-tube-spark {
+  0%, 26%, 48%, 70%, 86%, 100% {
+    opacity: 0;
+  }
+  6%, 13%, 20%, 50%, 55%, 64%, 88%, 94% {
+    opacity: 0.95;
+  }
+  8%, 17%, 52%, 61%, 91% {
+    opacity: 0.25;
+  }
+}
+
+@keyframes mg-redeye-pulse {
+  0%, 100% {
+    opacity: 0.86;
+    transform: translate(-50%, -50%) scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.18);
+  }
+}
+
+@keyframes mg-title-breathe {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.045);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation-duration: 0.01ms !important;

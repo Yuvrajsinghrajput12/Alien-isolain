@@ -25,8 +25,11 @@ import {
 } from 'lucide-react';
 import { MonetizationModal } from './components/MonetizationModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { MahiBrandMark, SplashIntro } from './components/SplashIntro';
+import { TitleBackdrop } from './components/TitleBackdrop';
 import { initAdProvider, requestRewardedAd } from './services/adProvider';
 import { NostrumSpaceEngine } from './space/engine';
+import { TitleHorrorAmbience } from './space/titleHorrorAudio';
 import { ALIEN_SPECIES, getSpeciesForStage, TOTAL_STAGES } from './space/stages';
 import { SHIP_LENGTH_KM, type GraphicsQuality, type HudSnapshot } from './space/types';
 
@@ -109,6 +112,12 @@ export function App() {
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
   const [reviveMsg, setReviveMsg] = useState<string | null>(null);
+  const [showSplash, setShowSplash] = useState(true);
+  const titleAudioRef = useRef<TitleHorrorAmbience | null>(null);
+  const [titleAudioLive, setTitleAudioLive] = useState(false);
+  const [titleMuted, setTitleMuted] = useState(false);
+  const [titleSettingsOpen, setTitleSettingsOpen] = useState(false);
+  const [titleActiveItem, setTitleActiveItem] = useState<'start' | 'settings'>('start');
 
   // Multi-touch / Pointer-captured 360° joystick & look state (works simultaneously with ZERO interference!)
   const joyPointerId = useRef<number | null>(null);
@@ -219,6 +228,14 @@ export function App() {
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
+  // Reset virtual Run lock cleanly when leaving gameplay (pause/death/stage clear)
+  useEffect(() => {
+    if (hud.phase !== 'PLAYING' && runLocked) {
+      setRunLocked(false);
+      engineRef.current?.setVirtualSprint(false);
+    }
+  }, [hud.phase, runLocked]);
+
   // Crisp radar sweep angle for the CRT motion tracker
   useEffect(() => {
     if (hud.phase !== 'PLAYING' || !hud.trackerOpen) return;
@@ -227,6 +244,24 @@ export function App() {
     }, 45);
     return () => window.clearInterval(id);
   }, [hud.phase, hud.trackerOpen]);
+
+  // Ultra-dangerous looping horror audio on the Start / Title screen after Splash finishes
+  useEffect(() => {
+    if (showSplash || hud.phase !== 'TITLE' || titleMuted) {
+      titleAudioRef.current?.stop();
+      setTitleAudioLive(false);
+      return;
+    }
+    const amb = new TitleHorrorAmbience();
+    titleAudioRef.current = amb;
+    const live = amb.start();
+    setTitleAudioLive(live);
+    return () => {
+      amb.stop();
+      if (titleAudioRef.current === amb) titleAudioRef.current = null;
+      setTitleAudioLive(false);
+    };
+  }, [showSplash, hud.phase, titleMuted]);
 
   return (
     <div
@@ -280,123 +315,339 @@ export function App() {
         />
       )}
 
-      {/* ================= TITLE SCREEN ================= */}
+      {/* ================= TITLE SCREEN (CONSOLE HORROR LEFT-RAIL MENU + FLICKERING RED-EYED ALIEN!) ================= */}
       {hud.phase === 'TITLE' && (
         <div
-          className="absolute inset-0 z-20 flex flex-col items-start justify-between p-6 sm:p-12"
-          style={{
-            background:
-              'linear-gradient(90deg, rgba(4, 7, 12, 0.9) 0%, rgba(4, 7, 12, 0.52) 48%, rgba(4, 7, 12, 0.14) 100%)',
+          className="absolute inset-0 z-20 overflow-hidden bg-black"
+          onClick={() => {
+            if (!titleMuted && !titleAudioLive) {
+              titleAudioRef.current?.unlockAndResume();
+              setTitleAudioLive(true);
+            }
           }}
         >
-          <div className="flex items-center gap-3 text-xs tracking-wider text-amber-300/90 uppercase font-mono-num">
-            <span>Deep-Space Survival</span>
-            <span aria-hidden="true">·</span>
-            <span>15.0 KM Starship</span>
+          <TitleBackdrop />
+
+          {/* Left-side soft dark gradient veil so chalk menu reads crisply while Alien owns the frame */}
+          <div
+            className="pointer-events-none absolute inset-y-0 left-0 z-10 w-full sm:w-[46%]"
+            style={{
+              background:
+                'linear-gradient(90deg, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.68) 46%, rgba(0,0,0,0) 100%)',
+            }}
+          />
+
+          {/* Distressed vertical white scratched film-reel line on the left edge */}
+          <div
+            className="pointer-events-none absolute inset-y-0 left-5 z-10 flex flex-col items-center sm:left-12"
+            aria-hidden="true"
+          >
+            <svg width="8" height="100%" viewBox="0 0 8 800" preserveAspectRatio="none" className="h-full opacity-75">
+              <line x1="4" y1="0" x2="4" y2="800" stroke="#e2e8f0" strokeWidth="1.6" strokeDasharray="18 5 6 3 44 8 12 4 30 6" />
+              <line x1="2.4" y1="20" x2="2.4" y2="780" stroke="#94a3b8" strokeWidth="0.7" strokeDasharray="4 14 22 9" opacity="0.6" />
+              <line x1="5.7" y1="60" x2="5.7" y2="760" stroke="#cbd5e1" strokeWidth="0.6" strokeDasharray="8 26 3 19" opacity="0.55" />
+            </svg>
           </div>
 
-          <div className="max-w-xl">
-            <h1 className="font-display text-5xl font-bold tracking-[0.14em] text-slate-50 sm:text-7xl">
-              NOSTRUM-15
-            </h1>
-            <p className="mt-4 max-w-md text-sm leading-relaxed text-slate-300 sm:text-base">
-              15 किलोमीटर लंबे सुनसान स्पेसशिप में आप अकेले हैं — फर-कॉलर ब्लैक लेदर जैकेट और
-              टैक्टिकल गियर में। Motion Tracker से Alien की आहट सुनें, सेफ रूम में रहें, 5 Access
-              Codes जमा करें और Escape Shuttle तक पहुँचें।
-            </p>
+          {/* Minimal Top-Right Danger Audio toggle */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (titleMuted) {
+                setTitleMuted(false);
+              } else if (!titleAudioLive) {
+                titleAudioRef.current?.unlockAndResume();
+                setTitleAudioLive(true);
+              } else {
+                setTitleMuted(true);
+              }
+            }}
+            className="absolute top-4 right-4 z-20 flex cursor-pointer items-center gap-1.5 border border-white/15 bg-black/70 px-2.5 py-1.5 font-mono-num text-[10px] tracking-[0.2em] text-slate-300 uppercase transition-colors hover:border-red-400/60 hover:text-red-200 sm:top-6 sm:right-6"
+          >
+            {titleMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+            <span className="hidden sm:inline">
+              {titleMuted ? 'Sound Off' : titleAudioLive ? 'Danger Audio' : 'Tap Sound'}
+            </span>
+          </button>
 
-            <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono-num text-slate-400">
-              <span>HDR 3D Engine</span>
-              <span aria-hidden="true">·</span>
-              <span>Enclosed Safe Room</span>
-              <span aria-hidden="true">·</span>
-              <span>5 Decks · Multi-Room</span>
-              <span aria-hidden="true">·</span>
-              <span>Xenomorph AI</span>
+          {/* Left Console-Horror Menu Column */}
+          <div className="relative z-10 flex h-full flex-col justify-center pl-11 pr-6 sm:pl-24">
+            {/* Minimal distressed white brand emblem + NOSTRUM-15 mark */}
+            <div className="mb-10 flex flex-col items-start sm:mb-12">
+              <div className="flex items-center gap-2.5 opacity-90">
+                <MahiBrandMark size={30} />
+                <div className="flex flex-col leading-none">
+                  <span className="font-mono-num text-[10px] font-semibold tracking-[0.34em] text-slate-200 uppercase">
+                    Mahi Games
+                  </span>
+                  <span className="mt-1 font-mono-num text-[8px] tracking-[0.28em] text-red-400/85 uppercase">
+                    Survival Horror
+                  </span>
+                </div>
+              </div>
+              <h1
+                className="mt-3 font-display text-3xl font-bold tracking-[0.18em] text-slate-100 uppercase sm:text-5xl"
+                style={{
+                  textShadow: '0 0 24px rgba(220, 38, 38, 0.55)',
+                }}
+              >
+                NOSTRUM-15
+              </h1>
+              <div className="mt-2 h-[1px] w-40 bg-gradient-to-r from-slate-200/70 via-red-500/50 to-transparent" />
             </div>
 
-            <div className="mt-8 flex flex-wrap items-center gap-4">
+            {/* Clean 2-Item Console Horror Vertical Menu: Start Game & Settings */}
+            <nav className="flex flex-col items-start gap-2.5" aria-label="Main Menu">
+              {/* 1. Start Game */}
               <button
                 type="button"
-                onClick={() => engineRef.current?.startGame()}
-                className="flex cursor-pointer items-center gap-2.5 rounded-sm border border-amber-400/70 bg-amber-500/90 px-8 py-3.5 font-display text-base font-bold tracking-widest text-slate-950 uppercase transition-colors hover:bg-amber-400 whitespace-nowrap"
+                onMouseEnter={() => setTitleActiveItem('start')}
+                onFocus={() => setTitleActiveItem('start')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  titleAudioRef.current?.stop();
+                  engineRef.current?.startGame();
+                }}
+                className="group relative flex min-w-[215px] cursor-pointer items-center gap-2.5 px-4 py-2 text-left font-mono-num text-sm tracking-[0.14em] uppercase transition-colors sm:min-w-[245px] sm:text-base"
               >
-                <Play size={18} fill="currentColor" />
-                Play
+                {/* Rough torn black brush-bar highlight matching reference screenshot */}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 -z-10 transition-opacity duration-150"
+                  style={{
+                    backgroundColor: 'rgba(6, 7, 10, 0.92)',
+                    borderLeft: '2px solid rgba(248, 113, 113, 0.65)',
+                    boxShadow: '0 0 18px rgba(0, 0, 0, 0.85)',
+                    clipPath: 'polygon(0% 4%, 96% 0%, 100% 24%, 94% 58%, 99% 88%, 88% 100%, 0% 96%)',
+                    opacity: titleActiveItem === 'start' ? 1 : 0,
+                  }}
+                />
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full transition-opacity"
+                  style={{
+                    backgroundColor: titleActiveItem === 'start' ? '#ef4444' : '#d9f99d',
+                    boxShadow:
+                      titleActiveItem === 'start'
+                        ? '0 0 8px rgba(239, 68, 68, 0.95)'
+                        : '0 0 6px rgba(217, 249, 157, 0.7)',
+                    opacity: titleActiveItem === 'start' ? 1 : 0.75,
+                  }}
+                />
+                <span
+                  className={
+                    titleActiveItem === 'start'
+                      ? 'font-bold text-slate-50'
+                      : 'font-normal text-slate-400 group-hover:text-slate-100'
+                  }
+                >
+                  Start Game
+                </span>
               </button>
+
+              {/* 2. Settings */}
               <button
                 type="button"
-                onClick={() => engineRef.current?.toggleCamera()}
-                className="flex cursor-pointer items-center gap-2 rounded-sm border border-white/25 px-5 py-3.5 text-xs font-semibold tracking-wider text-slate-100 uppercase transition-colors hover:border-amber-300/60 whitespace-nowrap"
-                style={{ backgroundColor: 'rgba(10, 16, 26, 0.84)' }}
+                onMouseEnter={() => setTitleActiveItem('settings')}
+                onFocus={() => setTitleActiveItem('settings')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setTitleActiveItem('settings');
+                  setTitleSettingsOpen(true);
+                }}
+                className="group relative flex min-w-[215px] cursor-pointer items-center gap-2.5 px-4 py-2 text-left font-mono-num text-sm tracking-[0.14em] uppercase transition-colors sm:min-w-[245px] sm:text-base"
               >
-                <Camera size={15} />
-                View: {hud.cameraMode.toUpperCase()}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 -z-10 transition-opacity duration-150"
+                  style={{
+                    backgroundColor: 'rgba(6, 7, 10, 0.92)',
+                    borderLeft: '2px solid rgba(251, 191, 36, 0.65)',
+                    boxShadow: '0 0 18px rgba(0, 0, 0, 0.85)',
+                    clipPath: 'polygon(0% 5%, 94% 0%, 100% 28%, 95% 64%, 98% 92%, 86% 100%, 0% 95%)',
+                    opacity: titleActiveItem === 'settings' ? 1 : 0,
+                  }}
+                />
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full transition-opacity"
+                  style={{
+                    backgroundColor: titleActiveItem === 'settings' ? '#fbbf24' : '#d9f99d',
+                    boxShadow: '0 0 6px rgba(217, 249, 157, 0.7)',
+                    opacity: titleActiveItem === 'settings' ? 1 : 0.75,
+                  }}
+                />
+                <span
+                  className={
+                    titleActiveItem === 'settings'
+                      ? 'font-bold text-slate-50'
+                      : 'font-normal text-slate-400 group-hover:text-slate-100'
+                  }
+                >
+                  Settings
+                </span>
               </button>
-              <button
-                type="button"
-                onClick={() => engineRef.current?.toggleStagesMenu()}
-                className="flex cursor-pointer items-center gap-2 rounded-sm border border-red-400/45 px-5 py-3.5 text-xs font-semibold tracking-wider text-red-200 uppercase transition-colors hover:border-red-300 whitespace-nowrap"
-                style={{ backgroundColor: 'rgba(28, 10, 14, 0.88)' }}
-              >
-                <Layers size={15} />
-                60 Stages
-              </button>
-              <PWAInstallButton />
-              <button
-                type="button"
-                onClick={toggleFullscreen}
-                className="flex cursor-pointer items-center gap-2 rounded-sm border border-white/25 px-4 py-3.5 text-xs font-semibold tracking-wider text-slate-100 uppercase transition-colors hover:border-amber-300/60 whitespace-nowrap"
-                style={{ backgroundColor: 'rgba(10, 16, 26, 0.84)' }}
-                title="Fullscreen Landscape Mode"
-              >
-                {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-                <span className="hidden sm:inline">{isFullscreen ? 'Exit Full' : 'Fullscreen'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShopOpen(true)}
-                className="flex cursor-pointer items-center gap-2 rounded-sm border border-amber-400/55 px-4 py-3.5 text-xs font-bold tracking-wider text-amber-200 uppercase transition-colors hover:border-amber-300 whitespace-nowrap"
-                style={{ backgroundColor: 'rgba(28, 18, 6, 0.88)' }}
-              >
-                <ShoppingBag size={15} />
-                Store
-              </button>
-            </div>
+            </nav>
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono-num text-slate-400">
-            <span>WASD Move</span>
-            <span>·</span>
-            <span>Drag / Arrows Look</span>
-            <span>·</span>
-            <span>Shift Run</span>
-            <span>·</span>
-            <span>C Crouch</span>
-            <span>·</span>
-            <span>E Door / Locker</span>
-            <span>·</span>
-            <span>Space / Right-Click Flamer</span>
-            <span>·</span>
-            <span>G Flare</span>
-            <span>·</span>
-            <span>M Tracker</span>
-            <span>·</span>
-            <span>L Torch</span>
-            <span>·</span>
-            <span>T Rail</span>
-            <span>·</span>
-            <span>V TPP / FPP</span>
-          </div>
+          {/* Sleek Dark Settings Modal (all controls neatly organized here!) */}
+          {titleSettingsOpen && (
+            <div
+              className="absolute inset-0 z-30 flex items-center justify-center bg-black/82 p-4"
+              onClick={(e) => {
+                e.stopPropagation();
+                setTitleSettingsOpen(false);
+              }}
+            >
+              <div
+                className="w-full max-w-md border border-white/15 bg-[#070a10] p-6 text-slate-100 shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                  <div>
+                    <div className="font-mono-num text-[10px] tracking-[0.28em] text-red-400 uppercase">
+                      Mahi Games · Nostrum-15
+                    </div>
+                    <h2 className="mt-0.5 font-display text-xl font-bold tracking-wider text-slate-50 uppercase">
+                      Settings
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTitleSettingsOpen(false)}
+                    className="flex h-8 w-8 cursor-pointer items-center justify-center border border-white/15 text-slate-300 hover:border-amber-300 hover:text-amber-300"
+                    aria-label="Close Settings"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+
+                <div className="mt-4 space-y-4">
+                  {/* Audio */}
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between font-mono-num text-[11px] text-slate-300 uppercase">
+                      <span>Horror Audio</span>
+                      <button
+                        type="button"
+                        onClick={() => setTitleMuted((m) => !m)}
+                        className="cursor-pointer border border-white/15 px-2.5 py-0.5 text-[10px] text-amber-300 hover:border-amber-300"
+                      >
+                        {titleMuted ? 'Muted' : 'ON'}
+                      </button>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(hud.volume * 100)}
+                      onChange={(e) => engineRef.current?.setVolume(Number(e.target.value) / 100)}
+                      className="w-full accent-red-500"
+                    />
+                  </div>
+
+                  {/* Graphics Quality */}
+                  <div>
+                    <div className="mb-1.5 font-mono-num text-[11px] text-slate-300 uppercase">
+                      Graphics Quality
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(['smooth', 'balanced', 'hdr'] as GraphicsQuality[]).map((q) => {
+                        const active = hud.graphicsQuality === q;
+                        return (
+                          <button
+                            key={q}
+                            type="button"
+                            onClick={() => engineRef.current?.setGraphicsQuality(q)}
+                            className={`cursor-pointer border py-2 font-mono-num text-[11px] uppercase transition-colors ${
+                              active
+                                ? 'border-amber-400 bg-amber-500/20 font-bold text-amber-200'
+                                : 'border-white/15 bg-black/50 text-slate-300 hover:border-white/35'
+                            }`}
+                          >
+                            {q}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Camera View */}
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono-num text-[11px] text-slate-300 uppercase">Camera View</span>
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.toggleCamera()}
+                      className="flex cursor-pointer items-center gap-1.5 border border-white/20 bg-black/60 px-3 py-1.5 font-mono-num text-[11px] text-slate-100 uppercase hover:border-amber-300"
+                    >
+                      <Camera size={13} />
+                      {hud.cameraMode.toUpperCase()}
+                    </button>
+                  </div>
+
+                  {/* Touch Sensitivity */}
+                  <div>
+                    <div className="mb-1 flex items-center justify-between font-mono-num text-[11px] text-slate-300 uppercase">
+                      <span>Touch Sensitivity</span>
+                      <span className="text-amber-300">{hud.touchSensitivity.toFixed(2)}×</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={50}
+                      max={250}
+                      value={Math.round(hud.touchSensitivity * 100)}
+                      onChange={(e) => engineRef.current?.setTouchSensitivity(Number(e.target.value) / 100)}
+                      className="w-full accent-amber-400"
+                    />
+                  </div>
+
+                  {/* Quick Extras: 60 Stages, Store, Fullscreen, Install App */}
+                  <div className="grid grid-cols-2 gap-2 border-t border-white/10 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTitleSettingsOpen(false);
+                        engineRef.current?.toggleStagesMenu();
+                      }}
+                      className="flex cursor-pointer items-center justify-center gap-1.5 border border-red-400/45 bg-red-950/35 py-2 font-mono-num text-[11px] text-red-200 uppercase hover:border-red-300"
+                    >
+                      <Layers size={14} />
+                      60 Stages
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTitleSettingsOpen(false);
+                        setShopOpen(true);
+                      }}
+                      className="flex cursor-pointer items-center justify-center gap-1.5 border border-amber-400/45 bg-amber-950/30 py-2 font-mono-num text-[11px] text-amber-200 uppercase hover:border-amber-300"
+                    >
+                      <ShoppingBag size={14} />
+                      Store
+                    </button>
+                    <button
+                      type="button"
+                      onClick={toggleFullscreen}
+                      className="flex cursor-pointer items-center justify-center gap-1.5 border border-white/20 bg-black/60 py-2 font-mono-num text-[11px] text-slate-200 uppercase hover:border-amber-300"
+                    >
+                      {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                      {isFullscreen ? 'Exit Full' : 'Fullscreen'}
+                    </button>
+                    <div className="flex items-center justify-center">
+                      <PWAInstallButton />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       {/* ================= ACTIVE GAMEPLAY HUD ================= */}
       {hud.phase === 'PLAYING' && (
         <>
-          {/* Smooth 360° Pointer-Captured Virtual Joystick (shows on ALL phones — Portrait & Landscape!) */}
+          {/* Smooth 360° Pointer-Captured Virtual Joystick (cleanly above bottom dock on portrait phones!) */}
           <div
-            className={`pointer-events-auto absolute bottom-5 left-4 z-20 flex h-36 w-36 touch-none select-none items-center justify-center ${
+            className={`pointer-events-auto absolute bottom-28 left-3 z-20 flex h-32 w-32 touch-none select-none items-center justify-center sm:bottom-6 sm:left-5 sm:h-36 sm:w-36 ${
               isTouchDevice ? 'flex' : 'sm:hidden'
             }`}
             style={{ paddingLeft: 'env(safe-area-inset-left)', paddingBottom: 'env(safe-area-inset-bottom)' }}
@@ -784,9 +1035,9 @@ export function App() {
               </span>
             </div>
 
-            {/* Action Buttons (big thumb-friendly RUN + FLAMER + CROUCH + FLARE + MED on phone!) */}
+            {/* Action Buttons (big thumb-friendly RUN + RPG + FLAMER + CROUCH + FLARE + MED on phone!) */}
             <div
-              className="pointer-events-auto flex items-center gap-1.5"
+              className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5"
               style={{ paddingRight: 'env(safe-area-inset-right)', paddingBottom: 'env(safe-area-inset-bottom)' }}
             >
               <button
@@ -967,6 +1218,10 @@ export function App() {
       {hud.phase === 'PAUSED' && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/78 p-4">
           <div className="w-full max-w-sm rounded-sm border border-white/20 bg-[#070c14] p-5 text-center">
+            <div className="mb-1 flex items-center justify-center gap-1.5 text-[10px] font-mono-num tracking-[0.24em] text-amber-300/85 uppercase">
+              <MahiBrandMark size={16} />
+              <span>Mahi Games Studio</span>
+            </div>
             <h2 className="font-display text-2xl font-bold tracking-widest uppercase">Paused · Settings</h2>
             <p className="mt-1 font-mono-num text-xs text-slate-400">
               LV {hud.stage}/{hud.totalStages} · {hud.shipKm.toFixed(2)} km · {hud.codesCollected}/{hud.codesTotal} Codes
@@ -1271,6 +1526,8 @@ export function App() {
         onClose={() => setShopOpen(false)}
         onGrantReward={(placement) => engineRef.current?.grantReward(placement)}
       />
+
+      {showSplash && <SplashIntro onDone={() => setShowSplash(false)} />}
     </div>
   );
 }

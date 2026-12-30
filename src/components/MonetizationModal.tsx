@@ -131,7 +131,7 @@ export function MonetizationModal({ open, onClose, onGrantReward }: Props) {
                 className="flex cursor-pointer flex-col items-center gap-1 rounded-sm border border-amber-400/40 bg-amber-950/35 p-3 text-center hover:border-amber-300 disabled:opacity-60"
               >
                 <Flame size={18} className="text-amber-300" />
-                <span className="text-xs font-bold text-slate-100">100% Fuel</span>
+                <span className="text-xs font-bold text-slate-100">Fuel + 4 RPG</span>
                 <span className="flex items-center gap-1 font-mono-num text-[10px] text-amber-300">
                   <PlayCircle size={11} />
                   {busy === 'fuel' ? 'Loading...' : 'Watch Ad'}

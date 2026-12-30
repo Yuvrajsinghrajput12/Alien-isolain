@@ -218,6 +218,7 @@ export class NostrumSpaceEngine {
   private shockGeo = new THREE.TorusGeometry(1.0, 0.14, 10, 28);
   private rocketBodyGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.42, 8);
   private rocketNoseGeo = new THREE.ConeGeometry(0.072, 0.22, 8);
+  private rocketTailGeo = new THREE.SphereGeometry(0.11, 8, 6);
   private rocketMat = new THREE.MeshStandardMaterial({ color: 0x3b4932, roughness: 0.45, metalness: 0.55 });
   private rocketGlowMat = new THREE.MeshBasicMaterial({ color: 0xffc857 });
   private flameParticles: FlameParticle[] = [];
@@ -1050,7 +1051,7 @@ export class NostrumSpaceEngine {
     const nose = new THREE.Mesh(this.rocketNoseGeo, this.rocketMat);
     nose.rotation.x = -Math.PI / 2;
     nose.position.z = -0.3;
-    const tailFlame = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), this.rocketGlowMat);
+    const tailFlame = new THREE.Mesh(this.rocketTailGeo, this.rocketGlowMat);
     tailFlame.position.z = 0.25;
     rg.add(body, nose, tailFlame);
     rg.position.copy(origin);
@@ -2135,9 +2136,10 @@ export class NostrumSpaceEngine {
         }
       }
       const hitWall =
-        r.pos.y <= 0.15 ||
-        r.pos.y >= 4.4 ||
-        !this.isInsideWalkZone(r.pos.x, r.pos.z);
+        r.life < 1.49 &&
+        (r.pos.y <= 0.15 ||
+          r.pos.y >= 4.4 ||
+          !this.isInsideWalkZone(r.pos.x, r.pos.z));
 
       if (hitLead || hitExtra || hitWall || r.life <= 0) {
         const boomPos = r.pos.clone();
@@ -3103,6 +3105,7 @@ export class NostrumSpaceEngine {
     this.shockGeo.dispose();
     this.rocketBodyGeo.dispose();
     this.rocketNoseGeo.dispose();
+    this.rocketTailGeo.dispose();
     this.rocketMat.dispose();
     this.rocketGlowMat.dispose();
     this.sparkGeo.dispose();
