@@ -15,7 +15,7 @@ export interface SpaceSuitRig {
   flamerMuzzle: THREE.Object3D;
   headlampLensMat: THREE.MeshBasicMaterial;
   trackerScreenMat: THREE.MeshBasicMaterial;
-  setWeapon: (weapon: 'flamer' | 'rpg') => void;
+  setWeapon: (weapon: 'none' | 'pistol' | 'flamer' | 'rpg') => void;
   updateGait: (
     bobTime: number,
     moving: boolean,
@@ -547,12 +547,25 @@ export function buildSpaceSuitRig(): SpaceSuitRig {
   rpgTip.position.z = 0.8;
   rpgGroup.add(rpgTube, rpgShield, rpgFlare, rpgHead, rpgTip);
   rArm.elbow.add(rpgGroup);
-  flamer.visible = false;
-  rpgGroup.visible = true;
+  // Right Hand: Compact 9mm Tactical Pistol!
+  const pistolGroup = new THREE.Group();
+  pistolGroup.position.set(0.02, -0.22, 0.16);
+  const pSlide = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.045, 0.2), steelMat);
+  pSlide.position.set(0, 0.02, 0.08);
+  const pGrip = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.1, 0.055), steelMat);
+  pGrip.position.set(0, -0.045, 0.01);
+  pGrip.rotation.x = -0.24;
+  pistolGroup.add(pSlide, pGrip);
+  rArm.elbow.add(pistolGroup);
 
-  const setWeapon = (weapon: 'flamer' | 'rpg') => {
+  flamer.visible = false;
+  rpgGroup.visible = false;
+  pistolGroup.visible = false;
+
+  const setWeapon = (weapon: 'none' | 'pistol' | 'flamer' | 'rpg') => {
     flamer.visible = weapon === 'flamer';
     rpgGroup.visible = weapon === 'rpg';
+    pistolGroup.visible = weapon === 'pistol';
   };
 
   bodyRoot.add(lArm.shoulder, rArm.shoulder);

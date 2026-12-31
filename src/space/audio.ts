@@ -384,6 +384,26 @@ export class SpaceHorrorAudio {
     this.tone(72, 24, 1.15, 'sine', 0.19, 0, 0.35);
   }
 
+  public pistolFire(): void {
+    // Crisp loud 9mm tactical gunshot crack + low punch + echoing steel corridor tail
+    this.noise(2400, 1.1, 0.12, 0.36, 'highpass', 0, 0.55);
+    this.noise(780, 0.85, 0.24, 0.34, 'lowpass', 0, 0.62);
+    this.tone(240, 42, 0.14, 'sine', 0.38, 0, 0.45);
+    this.tone(180, 72, 0.09, 'sawtooth', 0.18, 0, 0.48);
+    // Metallic slide clack & brief corridor echo
+    this.noise(1650, 2.2, 0.28, 0.12, 'bandpass', 0.09, 0.52);
+  }
+
+  public pistolReload(): void {
+    this.tone(520, 340, 0.06, 'square', 0.07, 0, 0.22);
+    this.tone(760, 980, 0.08, 'triangle', 0.09, 0.14, 0.28);
+  }
+
+  public torchPickup(): void {
+    this.tone(420, 680, 0.09, 'triangle', 0.09, 0, 0.25);
+    this.tone(980, 1280, 0.07, 'sine', 0.08, 0.08, 0.25);
+  }
+
   public dispose(): void {
     if (this.ctx) {
       void this.ctx.close();

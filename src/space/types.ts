@@ -160,9 +160,18 @@ export interface HudSnapshot {
   touchSensitivity: number;
   weapon: WeaponType;
   rpgAmmo: number;
+  pistolAmmo: number;
+  hasTorch: boolean;
+  hasPistol: boolean;
+  monstersActive: boolean;
+  hasSave: boolean;
+  savedStage: number;
+  savedRoom: string;
+  savedHp: number;
+  savedAt: number | null;
 }
 
-export type WeaponType = 'flamer' | 'rpg';
+export type WeaponType = 'none' | 'pistol' | 'flamer' | 'rpg';
 export type GraphicsQuality = 'smooth' | 'balanced' | 'hdr';
 
 export interface MiniMapRoom {

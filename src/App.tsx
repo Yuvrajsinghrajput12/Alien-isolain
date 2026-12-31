@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  Crosshair,
+  Download,
   Flame,
   Flashlight,
   Hand,
@@ -14,21 +16,25 @@ import {
   Radar,
   Rocket,
   RotateCcw,
+  Save,
   ShoppingBag,
   Sparkles,
   TrainFront,
+  Upload,
   Volume2,
   VolumeX,
   Wind,
   X,
   Zap,
 } from 'lucide-react';
+import { BreachCutscene } from './components/BreachCutscene';
 import { MonetizationModal } from './components/MonetizationModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { MahiBrandMark, SplashIntro } from './components/SplashIntro';
 import { TitleBackdrop } from './components/TitleBackdrop';
 import { initAdProvider, requestRewardedAd } from './services/adProvider';
 import { NostrumSpaceEngine } from './space/engine';
+import { importSaveFromFile } from './space/saveSystem';
 import { TitleHorrorAmbience } from './space/titleHorrorAudio';
 import { ALIEN_SPECIES, getSpeciesForStage, TOTAL_STAGES } from './space/stages';
 import { SHIP_LENGTH_KM, type GraphicsQuality, type HudSnapshot } from './space/types';
@@ -53,7 +59,7 @@ const INITIAL_HUD: HudSnapshot = {
   crouching: false,
   sprinting: false,
   hiding: false,
-  flashlightOn: true,
+  flashlightOn: false,
   trackerOpen: true,
   alienState: 'STALKING',
   alienDistM: 60,
@@ -68,8 +74,8 @@ const INITIAL_HUD: HudSnapshot = {
   noticeText: null,
   noticeTone: 'info',
   elapsedSec: 0,
-  objectiveText: 'Access Code लो (CRT Terminal)',
-  objectiveDistM: 120,
+  objectiveText: 'Torch uthao (Control Room)',
+  objectiveDistM: 4,
   alertActive: false,
   currentRoom: 'Main Corridor',
   roomCount: 8,
@@ -92,8 +98,17 @@ const INITIAL_HUD: HudSnapshot = {
   trackerBlips: [],
   graphicsQuality: 'balanced',
   touchSensitivity: 1.25,
-  weapon: 'rpg',
+  weapon: 'none',
   rpgAmmo: 10,
+  pistolAmmo: 24,
+  hasTorch: false,
+  hasPistol: false,
+  monstersActive: false,
+  hasSave: false,
+  savedStage: 1,
+  savedRoom: 'Control Room',
+  savedHp: 100,
+  savedAt: null,
 };
 
 function formatTime(sec: number): string {
@@ -113,11 +128,14 @@ export function App() {
   const [shopOpen, setShopOpen] = useState(false);
   const [reviveMsg, setReviveMsg] = useState<string | null>(null);
   const [showSplash, setShowSplash] = useState(true);
+  const [showBreach, setShowBreach] = useState(false);
   const titleAudioRef = useRef<TitleHorrorAmbience | null>(null);
   const [titleAudioLive, setTitleAudioLive] = useState(false);
   const [titleMuted, setTitleMuted] = useState(false);
   const [titleSettingsOpen, setTitleSettingsOpen] = useState(false);
-  const [titleActiveItem, setTitleActiveItem] = useState<'start' | 'settings'>('start');
+  const [titleActiveItem, setTitleActiveItem] = useState<'continue' | 'start' | 'settings'>('start');
+  const saveFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [saveToast, setSaveToast] = useState<string | null>(null);
 
   // Multi-touch / Pointer-captured 360° joystick & look state (works simultaneously with ZERO interference!)
   const joyPointerId = useRef<number | null>(null);
@@ -247,7 +265,7 @@ export function App() {
 
   // Ultra-dangerous looping horror audio on the Start / Title screen after Splash finishes
   useEffect(() => {
-    if (showSplash || hud.phase !== 'TITLE' || titleMuted) {
+    if (showSplash || showBreach || hud.phase !== 'TITLE' || titleMuted) {
       titleAudioRef.current?.stop();
       setTitleAudioLive(false);
       return;
@@ -261,7 +279,7 @@ export function App() {
       if (titleAudioRef.current === amb) titleAudioRef.current = null;
       setTitleAudioLive(false);
     };
-  }, [showSplash, hud.phase, titleMuted]);
+  }, [showSplash, showBreach, hud.phase, titleMuted]);
 
   return (
     <div
@@ -293,6 +311,16 @@ export function App() {
           </div>
           <div className="h-[26%] w-full bg-[#070a0f]" />
         </div>
+      )}
+
+      {/* Dark Blood-Red Control Room Emergency Vignette while unarmed/torchless */}
+      {hud.phase === 'PLAYING' && !hud.hasTorch && !hud.alertActive && (
+        <div
+          className="pointer-events-none absolute inset-0 z-10"
+          style={{
+            boxShadow: 'inset 0 0 155px rgba(153, 27, 27, 0.58), inset 0 0 48px rgba(69, 10, 10, 0.78)',
+          }}
+        />
       )}
 
       {/* Red Emergency Alert Tension Vignette when the Monster is near or hunting */}
@@ -397,21 +425,62 @@ export function App() {
               <div className="mt-2 h-[1px] w-40 bg-gradient-to-r from-slate-200/70 via-red-500/50 to-transparent" />
             </div>
 
-            {/* Clean 2-Item Console Horror Vertical Menu: Start Game & Settings */}
+            {/* Clean Console Horror Vertical Menu: Continue (when saved) + Start/Levels + Settings */}
             <nav className="flex flex-col items-start gap-2.5" aria-label="Main Menu">
-              {/* 1. Start Game */}
+              {/* 0. Continue Saved Game (shown automatically when a save exists!) */}
+              {hud.hasSave && (
+                <button
+                  type="button"
+                  onMouseEnter={() => setTitleActiveItem('continue')}
+                  onFocus={() => setTitleActiveItem('continue')}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    titleAudioRef.current?.stop();
+                    engineRef.current?.continueGame();
+                  }}
+                  className="group relative flex min-w-[235px] cursor-pointer items-center gap-2.5 px-4 py-2 text-left font-mono-num text-sm tracking-[0.14em] uppercase transition-colors sm:min-w-[270px] sm:text-base"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 -z-10 transition-opacity duration-150"
+                    style={{
+                      backgroundColor: 'rgba(6, 7, 10, 0.94)',
+                      borderLeft: '2px solid rgba(52, 211, 153, 0.85)',
+                      boxShadow: '0 0 18px rgba(0, 0, 0, 0.88)',
+                      clipPath: 'polygon(0% 4%, 96% 0%, 100% 24%, 94% 58%, 99% 88%, 88% 100%, 0% 96%)',
+                      opacity: titleActiveItem === 'continue' ? 1 : 0.72,
+                    }}
+                  />
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{
+                      backgroundColor: '#34d399',
+                      boxShadow: '0 0 8px rgba(52, 211, 153, 0.95)',
+                    }}
+                  />
+                  <div className="flex flex-col leading-tight">
+                    <span className="font-bold text-emerald-200 group-hover:text-emerald-100">
+                      Continue
+                    </span>
+                    <span className="mt-0.5 text-[9px] tracking-[0.18em] text-slate-300/85">
+                      LV {hud.savedStage} · {hud.savedRoom} · {hud.savedHp}% HP
+                    </span>
+                  </div>
+                </button>
+              )}
+
+              {/* 1. Start Game / Levels (opens Level Showcase!) */}
               <button
                 type="button"
                 onMouseEnter={() => setTitleActiveItem('start')}
                 onFocus={() => setTitleActiveItem('start')}
                 onClick={(e) => {
                   e.stopPropagation();
-                  titleAudioRef.current?.stop();
-                  engineRef.current?.startGame();
+                  setTitleActiveItem('start');
+                  engineRef.current?.toggleStagesMenu();
                 }}
-                className="group relative flex min-w-[215px] cursor-pointer items-center gap-2.5 px-4 py-2 text-left font-mono-num text-sm tracking-[0.14em] uppercase transition-colors sm:min-w-[245px] sm:text-base"
+                className="group relative flex min-w-[235px] cursor-pointer items-center gap-2.5 px-4 py-2 text-left font-mono-num text-sm tracking-[0.14em] uppercase transition-colors sm:min-w-[270px] sm:text-base"
               >
-                {/* Rough torn black brush-bar highlight matching reference screenshot */}
                 <span
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-0 -z-10 transition-opacity duration-150"
@@ -438,10 +507,10 @@ export function App() {
                   className={
                     titleActiveItem === 'start'
                       ? 'font-bold text-slate-50'
-                      : 'font-normal text-slate-400 group-hover:text-slate-100'
+                      : 'font-normal text-slate-300 group-hover:text-slate-100'
                   }
                 >
-                  Start Game
+                  {hud.hasSave ? 'New Game / Levels' : 'Start Game'}
                 </span>
               </button>
 
@@ -455,7 +524,7 @@ export function App() {
                   setTitleActiveItem('settings');
                   setTitleSettingsOpen(true);
                 }}
-                className="group relative flex min-w-[215px] cursor-pointer items-center gap-2.5 px-4 py-2 text-left font-mono-num text-sm tracking-[0.14em] uppercase transition-colors sm:min-w-[245px] sm:text-base"
+                className="group relative flex min-w-[235px] cursor-pointer items-center gap-2.5 px-4 py-2 text-left font-mono-num text-sm tracking-[0.14em] uppercase transition-colors sm:min-w-[270px] sm:text-base"
               >
                 <span
                   aria-hidden="true"
@@ -634,7 +703,32 @@ export function App() {
                     <div className="flex items-center justify-center">
                       <PWAInstallButton />
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ok = engineRef.current?.exportSaveFile();
+                        setSaveToast(ok ? 'Save file downloaded!' : 'No save yet — play first!');
+                        window.setTimeout(() => setSaveToast(null), 2400);
+                      }}
+                      className="flex cursor-pointer items-center justify-center gap-1.5 border border-emerald-400/45 bg-emerald-950/35 py-2 font-mono-num text-[11px] text-emerald-200 uppercase hover:border-emerald-300"
+                    >
+                      <Download size={14} />
+                      Save File
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => saveFileInputRef.current?.click()}
+                      className="flex cursor-pointer items-center justify-center gap-1.5 border border-sky-400/45 bg-sky-950/35 py-2 font-mono-num text-[11px] text-sky-200 uppercase hover:border-sky-300"
+                    >
+                      <Upload size={14} />
+                      Load File
+                    </button>
                   </div>
+                  {saveToast && (
+                    <div className="text-center font-mono-num text-[11px] text-emerald-300">
+                      {saveToast}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -825,12 +919,15 @@ export function App() {
               <button
                 type="button"
                 onClick={() => engineRef.current?.toggleFlashlight()}
-                title="Flashlight (L)"
-                className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-sm border border-white/15 text-slate-200 transition-colors hover:border-amber-300/60"
+                title={hud.hasTorch ? 'Flashlight (L)' : 'Pehle Control Room se Torch uthao'}
+                className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-sm border transition-colors hover:border-amber-300/60"
                 style={{
+                  borderColor: !hud.hasTorch ? 'rgba(248, 113, 113, 0.45)' : 'rgba(255, 255, 255, 0.15)',
                   backgroundColor: hud.flashlightOn
                     ? 'rgba(217, 138, 22, 0.3)'
                     : 'rgba(10, 16, 26, 0.86)',
+                  color: !hud.hasTorch ? '#94a3b8' : '#e2e8f0',
+                  opacity: hud.hasTorch ? 1 : 0.72,
                 }}
               >
                 <Flashlight size={15} />
@@ -957,13 +1054,15 @@ export function App() {
               </svg>
               <div className="mt-0.5 flex items-center justify-between text-[9px] font-mono-num uppercase text-emerald-300/85">
                 <span>
-                  {hud.alienState === 'HUNTING'
-                    ? 'ALERT: CHASE'
-                    : hud.alienState === 'VENT_PATROL'
-                      ? 'VENT NOISE'
-                      : hud.alienState === 'INVESTIGATING'
-                        ? 'SEARCHING'
-                        : 'SCANNING'}
+                  {!hud.monstersActive
+                    ? 'NO CONTACT'
+                    : hud.alienState === 'HUNTING'
+                      ? 'ALERT: CHASE'
+                      : hud.alienState === 'VENT_PATROL'
+                        ? 'VENT NOISE'
+                        : hud.alienState === 'INVESTIGATING'
+                          ? 'SEARCHING'
+                          : 'SCANNING'}
                 </span>
                 <span>{hud.heartRateBpm} BPM</span>
               </div>
@@ -980,7 +1079,7 @@ export function App() {
                 <span>DECK MAP</span>
                 <span className="text-amber-300">{hud.roomCount} RM</span>
               </div>
-              <svg viewBox="-30 -224 60 232" className="h-[190px] w-full">
+              <svg viewBox="-40 -224 80 232" className="h-[190px] w-full">
                 {/* Main Central Corridor Spine */}
                 <rect x="-5.4" y={-hud.sectorLengthM} width="10.8" height={hud.sectorLengthM} fill="rgba(51,65,85,0.65)" stroke="rgba(148,163,184,0.35)" strokeWidth="0.6" />
                 {/* Every Walkable Furnished Room */}
@@ -1098,36 +1197,94 @@ export function App() {
                 <Heart size={14} />
                 {hud.medkits}
               </button>
-              <button
-                type="button"
-                onClick={() => engineRef.current?.toggleWeapon()}
-                title="Switch Weapon: RPG-7 / Flamer (R / Tab / 1 / 2)"
-                className="flex h-11 cursor-pointer items-center gap-1 rounded-sm border px-2.5 text-[11px] font-mono-num font-bold uppercase whitespace-nowrap"
-                style={{
-                  borderColor: hud.weapon === 'rpg' ? '#f87171' : '#f59e0b',
-                  backgroundColor: hud.weapon === 'rpg' ? 'rgba(127, 29, 29, 0.72)' : 'rgba(120, 53, 15, 0.65)',
-                  color: hud.weapon === 'rpg' ? '#fecaca' : '#fde68a',
-                }}
-              >
-                {hud.weapon === 'rpg' ? <Rocket size={14} /> : <Flame size={14} />}
-                {hud.weapon === 'rpg' ? `RPG ${hud.rpgAmmo}` : 'FLM'}
-              </button>
-              <button
-                type="button"
-                onPointerDown={() => engineRef.current?.triggerFlamer(true)}
-                onPointerUp={() => engineRef.current?.triggerFlamer(false)}
-                onPointerLeave={() => engineRef.current?.triggerFlamer(false)}
-                onPointerCancel={() => engineRef.current?.triggerFlamer(false)}
-                className="flex h-11 cursor-pointer items-center gap-1.5 rounded-sm border px-4 text-xs font-bold tracking-wider uppercase whitespace-nowrap"
-                style={{
-                  borderColor: hud.weapon === 'rpg' ? '#fca5a5' : '#fbbf24',
-                  backgroundColor: hud.weapon === 'rpg' ? '#dc2626' : '#d97706',
-                  color: hud.weapon === 'rpg' ? '#fef2f2' : '#0f172a',
-                }}
-              >
-                {hud.weapon === 'rpg' ? <Rocket size={15} /> : <Flame size={15} />}
-                {hud.weapon === 'rpg' ? 'FIRE RPG' : 'Flamer'}
-              </button>
+              {!hud.hasPistol || hud.weapon === 'none' ? (
+                <div
+                  className="flex h-11 items-center gap-1.5 rounded-sm border border-red-500/35 px-3 text-[11px] font-mono-num font-semibold tracking-wider text-red-200/85 uppercase whitespace-nowrap"
+                  style={{ backgroundColor: 'rgba(28, 10, 14, 0.78)' }}
+                  title="Aage chalkar Pistol dhoondho"
+                >
+                  <Crosshair size={13} className="opacity-65" />
+                  No Gun
+                </div>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.toggleWeapon()}
+                    title="Switch Weapon: Pistol / RPG-7 / Flamer (R / Tab / 1 / 2 / 3)"
+                    className="flex h-11 cursor-pointer items-center gap-1 rounded-sm border px-2.5 text-[11px] font-mono-num font-bold uppercase whitespace-nowrap"
+                    style={{
+                      borderColor:
+                        hud.weapon === 'pistol'
+                          ? '#94a3b8'
+                          : hud.weapon === 'rpg'
+                            ? '#f87171'
+                            : '#f59e0b',
+                      backgroundColor:
+                        hud.weapon === 'pistol'
+                          ? 'rgba(30, 41, 59, 0.85)'
+                          : hud.weapon === 'rpg'
+                            ? 'rgba(127, 29, 29, 0.72)'
+                            : 'rgba(120, 53, 15, 0.65)',
+                      color:
+                        hud.weapon === 'pistol'
+                          ? '#e2e8f0'
+                          : hud.weapon === 'rpg'
+                            ? '#fecaca'
+                            : '#fde68a',
+                    }}
+                  >
+                    {hud.weapon === 'pistol' ? (
+                      <Crosshair size={14} />
+                    ) : hud.weapon === 'rpg' ? (
+                      <Rocket size={14} />
+                    ) : (
+                      <Flame size={14} />
+                    )}
+                    {hud.weapon === 'pistol'
+                      ? `PST ${hud.pistolAmmo}`
+                      : hud.weapon === 'rpg'
+                        ? `RPG ${hud.rpgAmmo}`
+                        : 'FLM'}
+                  </button>
+                  <button
+                    type="button"
+                    onPointerDown={() => engineRef.current?.triggerFlamer(true)}
+                    onPointerUp={() => engineRef.current?.triggerFlamer(false)}
+                    onPointerLeave={() => engineRef.current?.triggerFlamer(false)}
+                    onPointerCancel={() => engineRef.current?.triggerFlamer(false)}
+                    className="flex h-11 cursor-pointer items-center gap-1.5 rounded-sm border px-4 text-xs font-bold tracking-wider uppercase whitespace-nowrap"
+                    style={{
+                      borderColor:
+                        hud.weapon === 'pistol'
+                          ? '#fca5a5'
+                          : hud.weapon === 'rpg'
+                            ? '#fca5a5'
+                            : '#fbbf24',
+                      backgroundColor:
+                        hud.weapon === 'pistol'
+                          ? '#b91c1c'
+                          : hud.weapon === 'rpg'
+                            ? '#dc2626'
+                            : '#d97706',
+                      color: hud.weapon === 'flamer' ? '#0f172a' : '#fef2f2',
+                    }}
+                  >
+                    {hud.weapon === 'pistol' ? (
+                      <Crosshair size={15} />
+                    ) : hud.weapon === 'rpg' ? (
+                      <Rocket size={15} />
+                    ) : (
+                      <Flame size={15} />
+                    )}
+                    {hud.weapon === 'pistol'
+                      ? 'FIRE'
+                      : hud.weapon === 'rpg'
+                        ? 'FIRE RPG'
+                        : 'Flamer'}
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
@@ -1289,6 +1446,35 @@ export function App() {
             <div className="mt-4 flex flex-wrap justify-center gap-2">
               <button
                 type="button"
+                onClick={() => {
+                  const s = engineRef.current?.saveGame(false);
+                  setSaveToast(s ? `Saved LV ${s.stage}!` : 'Save failed');
+                  window.setTimeout(() => setSaveToast(null), 2200);
+                }}
+                className="flex h-9 cursor-pointer items-center gap-1.5 rounded-sm border border-emerald-400/55 px-3 text-xs font-bold text-emerald-200 uppercase"
+                style={{ backgroundColor: 'rgba(6, 36, 24, 0.9)' }}
+              >
+                <Save size={14} />
+                Save
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.exportSaveFile()}
+                className="flex h-9 cursor-pointer items-center gap-1.5 rounded-sm border border-sky-400/45 px-3 text-xs font-semibold text-sky-200 uppercase"
+              >
+                <Download size={14} />
+                Export
+              </button>
+              <button
+                type="button"
+                onClick={() => saveFileInputRef.current?.click()}
+                className="flex h-9 cursor-pointer items-center gap-1.5 rounded-sm border border-white/20 px-3 text-xs font-semibold text-slate-200 uppercase"
+              >
+                <Upload size={14} />
+                Load
+              </button>
+              <button
+                type="button"
                 onClick={toggleFullscreen}
                 className="flex h-9 cursor-pointer items-center gap-1.5 rounded-sm border border-white/20 px-3 text-xs font-semibold text-slate-200 uppercase"
               >
@@ -1306,6 +1492,9 @@ export function App() {
                 Store
               </button>
             </div>
+            {saveToast && (
+              <div className="mt-2 font-mono-num text-[11px] text-emerald-300">{saveToast}</div>
+            )}
 
             <div className="mt-4 flex flex-col gap-2">
               <button
@@ -1322,7 +1511,7 @@ export function App() {
                 className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-sm border border-white/20 py-2.5 text-sm font-semibold text-slate-100 uppercase hover:border-amber-300/60"
               >
                 <RotateCcw size={15} />
-                Restart
+                Restart LV {hud.stage}
               </button>
             </div>
           </div>
@@ -1353,6 +1542,48 @@ export function App() {
                 <X size={16} />
               </button>
             </div>
+            {/* Featured Level Showcase Banner (shown right when Start is pressed!) */}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-sm border border-amber-400/45 bg-gradient-to-r from-red-950/55 via-black/80 to-slate-950/90 p-3.5">
+              <div>
+                <div className="font-mono-num text-[10px] font-bold tracking-[0.28em] text-amber-300 uppercase">
+                  {hud.hasSave ? `Saved Progress · LV ${hud.savedStage}` : 'First Mission · Level 1'}
+                </div>
+                <div className="mt-0.5 font-display text-xl font-bold tracking-wider text-slate-50 uppercase">
+                  Level 1 · {getSpeciesForStage(1).name}
+                </div>
+                <div className="text-[11px] text-slate-300">
+                  Alien breach cutscene + deep nested rooms ({hud.roomCount > 0 ? hud.roomCount : '20+'} rooms inside rooms!)
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {hud.hasSave && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      titleAudioRef.current?.stop();
+                      engineRef.current?.continueGame();
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm bg-emerald-500 px-4 py-2 font-display text-xs font-bold tracking-widest text-slate-950 uppercase hover:bg-emerald-400"
+                  >
+                    <Play size={14} fill="currentColor" />
+                    Continue LV {hud.savedStage}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    titleAudioRef.current?.stop();
+                    engineRef.current?.toggleStagesMenu();
+                    setShowBreach(true);
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm bg-red-600 px-4 py-2 font-display text-xs font-bold tracking-widest text-white uppercase hover:bg-red-500"
+                >
+                  <Play size={14} fill="currentColor" />
+                  Play Level 1
+                </button>
+              </div>
+            </div>
+
             <div className="overflow-y-auto pr-1 space-y-4">
               {ALIEN_SPECIES.map((sp) => (
                 <div key={sp.id} className="rounded-sm border border-white/10 p-3" style={{ backgroundColor: 'rgba(10, 14, 22, 0.8)' }}>
@@ -1378,7 +1609,15 @@ export function App() {
                         <button
                           key={lv}
                           type="button"
-                          onClick={() => engineRef.current?.startStage(lv)}
+                          onClick={() => {
+                            titleAudioRef.current?.stop();
+                            if (lv === 1 && hud.phase === 'TITLE') {
+                              engineRef.current?.toggleStagesMenu();
+                              setShowBreach(true);
+                            } else {
+                              engineRef.current?.startStage(lv);
+                            }
+                          }}
                           className="cursor-pointer rounded-sm border py-1.5 text-center font-mono-num text-xs font-bold transition-colors hover:brightness-125"
                           style={{
                             borderColor: active ? sp.accentHex : 'rgba(255,255,255,0.16)',
@@ -1525,6 +1764,37 @@ export function App() {
         open={shopOpen}
         onClose={() => setShopOpen(false)}
         onGrantReward={(placement) => engineRef.current?.grantReward(placement)}
+      />
+
+      {showBreach && (
+        <BreachCutscene
+          onDone={() => {
+            setShowBreach(false);
+            engineRef.current?.startGame(true);
+          }}
+        />
+      )}
+
+      {/* Hidden Save File Import input (.json) */}
+      <input
+        ref={saveFileInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (!file) return;
+          const loaded = await importSaveFromFile(file);
+          if (!loaded) {
+            setSaveToast('Invalid save file!');
+            window.setTimeout(() => setSaveToast(null), 2600);
+            return;
+          }
+          titleAudioRef.current?.stop();
+          setTitleSettingsOpen(false);
+          engineRef.current?.continueGame(loaded);
+        }}
       />
 
       {showSplash && <SplashIntro onDone={() => setShowSplash(false)} />}

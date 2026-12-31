@@ -603,14 +603,28 @@ export function buildConnectedRoom(
     roomGroup.add(endWall);
   }
 
-  // Determine whether this room opens into a nested inner sub-room off its far back wall!
+  // Determine whether this room opens into DEEP nested inner sub-rooms ("ROOM -> ROOM -> ROOM"!)
   const hasNestedSuite =
-    (spec.kind === 'my_quarters' || spec.kind === 'kitchen' || spec.kind === 'medbay') &&
+    (spec.kind === 'my_quarters' ||
+      spec.kind === 'kitchen' ||
+      spec.kind === 'medbay' ||
+      spec.kind === 'cargo' ||
+      spec.kind === 'cryo_hall' ||
+      spec.kind === 'reactor_room' ||
+      spec.kind === 'crew_dorm' ||
+      spec.kind === 'command') &&
     !(spec.hasSpaceWindow && side === 1);
   const subDoorHalfW = 1.9;
-  const subDepth = spec.kind === 'my_quarters' ? 7.4 : spec.kind === 'kitchen' ? 6.6 : 6.8;
-  const subLen = spec.kind === 'my_quarters' ? roomL - 0.6 : spec.kind === 'kitchen' ? 8.2 : 8.4;
+  const subDepth = spec.kind === 'my_quarters' ? 7.4 : spec.kind === 'crew_dorm' ? 7.2 : 6.8;
+  const vaultDepth = 6.2;
+  const subLen =
+    spec.kind === 'my_quarters' || spec.kind === 'crew_dorm'
+      ? roomL - 0.6
+      : spec.kind === 'kitchen'
+        ? 8.2
+        : 8.6;
   const subOuterX = outerX + side * subDepth;
+  const vaultOuterX = subOuterX + side * vaultDepth;
 
   // Far Outer Wall (with optional panoramic space window OR wide doorway into nested inner sub-room!)
   if (spec.hasSpaceWindow && side === 1) {
@@ -630,7 +644,7 @@ export function buildConnectedRoom(
   } else if (hasNestedSuite) {
     // Split outer wall cleanly around doorway opening(s) leading into the nested room(s)!
     const doorCenters =
-      spec.kind === 'my_quarters'
+      spec.kind === 'my_quarters' || spec.kind === 'crew_dorm'
         ? [roomCenterZ - roomL * 0.24, roomCenterZ + roomL * 0.24]
         : [roomCenterZ];
     const sorted = [...doorCenters].sort((a, b) => a - b);
@@ -751,8 +765,8 @@ export function buildConnectedRoom(
       statusMat,
       roomName: spec.name,
       bounds: {
-        minX: hasNestedSuite ? Math.min(minX, subOuterX) : minX,
-        maxX: hasNestedSuite ? Math.max(maxX, subOuterX) : maxX,
+        minX: hasNestedSuite ? Math.min(minX, subOuterX, vaultOuterX) : minX,
+        maxX: hasNestedSuite ? Math.max(maxX, subOuterX, vaultOuterX) : maxX,
         minZ,
         maxZ,
       },
@@ -1020,7 +1034,7 @@ export function buildConnectedRoom(
     addWorldCollider(out, wallX, roomCenterZ, side, 3.8, 0, 0.72, 2.2);
   }
 
-  // ---- BUILD REAL WALKABLE NESTED INNER SUB-ROOMS ("ROOM INSIDE ROOM"!) ----
+  // ---- BUILD REAL WALKABLE 3-LAYER NESTED ROOMS ("ROOM -> INNER SUITE -> DEEP VAULT"!) ----
   if (hasNestedSuite) {
     const sMinX = Math.min(outerX, subOuterX);
     const sMaxX = Math.max(outerX, subOuterX);
@@ -1034,6 +1048,7 @@ export function buildConnectedRoom(
       accent: number,
       lightColor: number,
       subFloor: THREE.Material,
+      withDeepDoor = false,
     ): THREE.Group => {
       const sMinZ = zc - len / 2;
       const sMaxZ = zc + len / 2;
@@ -1048,10 +1063,35 @@ export function buildConnectedRoom(
       cl.position.set(sMidX, ceilH - 0.05, zc);
       roomGroup.add(cl);
 
-      const backW = new THREE.Mesh(new THREE.BoxGeometry(0.42, ceilH, len + 0.3), mats.bulkheadMat);
-      backW.position.set(subOuterX, ceilH / 2, zc);
-      backW.receiveShadow = true;
-      roomGroup.add(backW);
+      // Split back wall if a 3rd-layer Deep Vault branches off behind this inner suite!
+      if (withDeepDoor) {
+        const dHalf = 1.65;
+        for (const [z0, z1] of [
+          [sMinZ, zc - dHalf],
+          [zc + dHalf, sMaxZ],
+        ]) {
+          const segL = z1 - z0;
+          if (segL > 0.1) {
+            const seg = new THREE.Mesh(new THREE.BoxGeometry(0.42, ceilH, segL), mats.bulkheadMat);
+            seg.position.set(subOuterX, ceilH / 2, z0 + segL / 2);
+            seg.receiveShadow = true;
+            roomGroup.add(seg);
+          }
+        }
+        const lint = new THREE.Mesh(new THREE.BoxGeometry(0.54, 1.12, dHalf * 2 + 0.32), mats.darkRibMat);
+        lint.position.set(subOuterX, ceilH - 0.56, zc);
+        roomGroup.add(lint);
+        for (const pz of [zc - dHalf - 0.12, zc + dHalf + 0.12]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.54, ceilH, 0.3), mats.steelMat);
+          post.position.set(subOuterX, ceilH / 2, pz);
+          roomGroup.add(post);
+        }
+      } else {
+        const backW = new THREE.Mesh(new THREE.BoxGeometry(0.42, ceilH, len + 0.3), mats.bulkheadMat);
+        backW.position.set(subOuterX, ceilH / 2, zc);
+        backW.receiveShadow = true;
+        roomGroup.add(backW);
+      }
 
       for (const ez of [sMinZ, sMaxZ]) {
         const ew = new THREE.Mesh(new THREE.BoxGeometry(subDepth + 0.3, ceilH, 0.36), mats.bulkheadMat);
@@ -1115,70 +1155,260 @@ export function buildConnectedRoom(
       return subLocal;
     };
 
+    /** Builds a 3rd-layer deep chamber branching directly off the back wall of an inner suite! */
+    const buildDeepVault = (
+      vaultName: string,
+      vaultSub: string,
+      zc: number,
+      len: number,
+      accent: number,
+      lightColor: number,
+      floorMatSub: THREE.Material,
+    ): THREE.Group => {
+      const vMinX = Math.min(subOuterX, vaultOuterX);
+      const vMaxX = Math.max(subOuterX, vaultOuterX);
+      const vMidX = subOuterX + side * (vaultDepth / 2);
+      const vMinZ = zc - len / 2;
+      const vMaxZ = zc + len / 2;
+
+      const fl = new THREE.Mesh(new THREE.PlaneGeometry(vaultDepth + 0.5, len + 0.3), floorMatSub);
+      fl.rotation.x = -Math.PI / 2;
+      fl.position.set(vMidX, 0.025, zc);
+      fl.receiveShadow = true;
+      roomGroup.add(fl);
+
+      const cl = new THREE.Mesh(new THREE.PlaneGeometry(vaultDepth + 0.5, len + 0.3), mats.darkRibMat);
+      cl.rotation.x = Math.PI / 2;
+      cl.position.set(vMidX, ceilH - 0.08, zc);
+      roomGroup.add(cl);
+
+      const endBack = new THREE.Mesh(new THREE.BoxGeometry(0.42, ceilH, len + 0.3), mats.bulkheadMat);
+      endBack.position.set(vaultOuterX, ceilH / 2, zc);
+      endBack.receiveShadow = true;
+      roomGroup.add(endBack);
+
+      for (const ez of [vMinZ, vMaxZ]) {
+        const ew = new THREE.Mesh(new THREE.BoxGeometry(vaultDepth + 0.3, ceilH, 0.36), mats.bulkheadMat);
+        ew.position.set(vMidX, ceilH / 2, ez);
+        roomGroup.add(ew);
+      }
+
+      // Inner backlit sign inside the sub-room pointing into the 3rd-layer deep chamber!
+      const vSignTex = createRoomSignTexture(vaultName, vaultSub, accent);
+      const vSignMat = new THREE.MeshBasicMaterial({ map: vSignTex });
+      out.disposables.push(vSignTex, vSignMat);
+      const vSign = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.58), vSignMat);
+      vSign.position.set(subOuterX - side * 0.28, ceilH - 0.62, zc);
+      vSign.rotation.y = side === 1 ? -Math.PI / 2 : Math.PI / 2;
+      roomGroup.add(vSign);
+
+      const vtMat = new THREE.MeshBasicMaterial({ color: lightColor });
+      out.disposables.push(vtMat);
+      const vt = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.09, 0.34), vtMat);
+      vt.position.set(vMidX, ceilH - 0.18, zc);
+      roomGroup.add(vt);
+      out.lightTubes.push({ x: vMidX, z: zc, tubeMat: vtMat, baseInt: 5.8, seed: seedOffset + zc * 1.7 });
+
+      const vLineMat = new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.52, depthWrite: false });
+      out.disposables.push(vLineMat);
+      const vLine = new THREE.Mesh(new THREE.PlaneGeometry(vaultDepth - 0.8, 0.11), vLineMat);
+      vLine.rotation.x = -Math.PI / 2;
+      vLine.position.set(vMidX, 0.03, zc);
+      roomGroup.add(vLine);
+
+      // Register deep chamber walkable zone + doorway connector + minimap footprint!
+      out.walkZones.push({
+        minX: vMinX + 0.45,
+        maxX: vMaxX - 0.45,
+        minZ: vMinZ + 0.45,
+        maxZ: vMaxZ - 0.45,
+        name: vaultName,
+      });
+      out.walkZones.push({
+        minX: Math.min(subOuterX - side * 1.05, subOuterX + side * 1.05),
+        maxX: Math.max(subOuterX - side * 1.05, subOuterX + side * 1.05),
+        minZ: zc - 1.4,
+        maxZ: zc + 1.4,
+        name: vaultName,
+      });
+      out.minimapRooms.push({
+        name: vaultName,
+        minX: vMinX,
+        maxX: vMaxX,
+        minZ: vMinZ,
+        maxZ: vMaxZ,
+        accent: `#${accent.toString(16).padStart(6, '0')}`,
+      });
+
+      const vLocal = new THREE.Group();
+      vLocal.position.set(subOuterX, 0, zc);
+      if (side === -1) vLocal.rotation.y = Math.PI;
+      roomGroup.add(vLocal);
+      return vLocal;
+    };
+
     if (spec.kind === 'my_quarters') {
       const halfL = subLen / 2 - 0.15;
-      // 1. Nested Private Washroom / Bathroom Suite!
+      // 1. Nested Private Washroom -> Steam Sauna Cell (3 layers deep!)
       const bathZ = roomCenterZ - roomL * 0.24;
-      const bathLocal = buildSubShell('Private Washroom', 'Shower · Vanity', bathZ, halfL, 0x38bdf8, 0xe8f9ff, mats.kitchenFloorMat);
-      // Glass shower cabin corner + chrome showerhead
-      const shFloor = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.12, 2.2), mats.counterTopMat);
-      shFloor.position.set(subDepth - 1.5, 0.06, -halfL / 2 + 1.3);
-      const shGlass = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.6, 2.1), mats.glassMat);
-      shGlass.position.set(subDepth - 2.6, 1.35, -halfL / 2 + 1.3);
-      const shHead = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.12, 0.12, 10), mats.kitchenSteelMat);
-      shHead.position.set(subDepth - 0.7, 2.65, -halfL / 2 + 1.3);
-      // Illuminated mirror vanity & sink counter
-      const vanity = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.92, 2.2), mats.counterTopMat);
-      vanity.position.set(subDepth - 0.95, 0.46, 1.15);
-      const mirror = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.15), mats.cyanGlowMat);
-      mirror.rotation.y = -Math.PI / 2;
-      mirror.position.set(subDepth - 0.44, 1.72, 1.15);
-      bathLocal.add(shFloor, shGlass, shHead, vanity, mirror);
-      addWorldCollider(out, outerX, bathZ, side, subDepth - 1.1, 1.15, 0.7, 1.15);
+      const bathLocal = buildSubShell('Private Washroom', 'Shower · Sauna Door', bathZ, halfL, 0x38bdf8, 0xe8f9ff, mats.kitchenFloorMat, true);
+      const vanity = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.92, 1.5), mats.counterTopMat);
+      vanity.position.set(2.4, 0.46, -halfL / 2 + 0.95);
+      const mirror = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.05), mats.cyanGlowMat);
+      mirror.rotation.y = 0;
+      mirror.position.set(2.4, 1.65, -halfL / 2 + 0.48);
+      bathLocal.add(vanity, mirror);
+      addWorldCollider(out, outerX, bathZ, side, 2.4, -halfL / 2 + 0.95, 0.6, 0.85);
 
-      // 2. Nested Private Armory / Gear Suite!
+      const saunaLocal = buildDeepVault('Steam Sauna', 'Private Inner Room', bathZ, halfL - 0.2, 0x06b6d4, 0xb8eef8, mats.quartersFloorMat);
+      const bench = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.52, halfL - 1.4), mats.woodMat);
+      bench.position.set(vaultDepth - 1.15, 0.26, 0);
+      const heater = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.48, 0.95, 10), mats.darkRibMat);
+      heater.position.set(2.2, 0.475, -halfL / 2 + 1.0);
+      const glowRock = new THREE.Mesh(new THREE.SphereGeometry(0.26, 8, 8), mats.stoveGlowMat);
+      glowRock.position.set(2.2, 1.02, -halfL / 2 + 1.0);
+      saunaLocal.add(bench, heater, glowRock);
+      addWorldCollider(out, subOuterX, bathZ, side, vaultDepth - 1.15, 0, 0.68, (halfL - 1.4) / 2);
+
+      // 2. Nested Private Armory -> Weapons Vault (3 layers deep!)
       const armZ = roomCenterZ + roomL * 0.24;
-      const armLocal = buildSubShell('Private Armory', 'Weapons · Gear', armZ, halfL, 0xf59e0b, 0xffe4b8, mats.roomFloorMat);
-      const rack = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.25, 3.6), mats.darkRibMat);
-      rack.position.set(subDepth - 0.95, 1.125, 0);
-      const rackTrim = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.14, 3.65), mats.amberGlowMat);
-      rackTrim.position.set(subDepth - 0.95, 2.22, 0);
+      const armLocal = buildSubShell('Private Armory', 'Gear · Vault Door', armZ, halfL, 0xf59e0b, 0xffe4b8, mats.roomFloorMat, true);
       const crate1 = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.72, 1.15), mats.hazardMat);
-      crate1.position.set(3.2, 0.36, -halfL / 2 + 1.1);
+      crate1.position.set(2.8, 0.36, -halfL / 2 + 1.05);
       const crate2 = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.72, 1.15), mats.woodMat);
-      crate2.position.set(3.2, 0.36, halfL / 2 - 1.1);
-      armLocal.add(rack, rackTrim, crate1, crate2);
-      addWorldCollider(out, outerX, armZ, side, subDepth - 0.95, 0, 0.55, 1.85);
+      crate2.position.set(2.8, 0.36, halfL / 2 - 1.05);
+      armLocal.add(crate1, crate2);
       out.extraPickups.push({ x: outerX + side * 3.4, z: armZ, kind: 'fuel' });
+
+      const vaultLocal = buildDeepVault('Weapons Vault', 'Deep Security Room', armZ, halfL - 0.2, 0xef4444, 0xffd0c0, mats.roomFloorMat);
+      const rack = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.35, 3.0), mats.darkRibMat);
+      rack.position.set(vaultDepth - 1.0, 1.175, 0);
+      const rackTrim = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.14, 3.05), mats.redGlowMat);
+      rackTrim.position.set(vaultDepth - 1.0, 2.32, 0);
+      vaultLocal.add(rack, rackTrim);
+      addWorldCollider(out, subOuterX, armZ, side, vaultDepth - 1.0, 0, 0.55, 1.55);
+      out.extraPickups.push({ x: subOuterX + side * 3.1, z: armZ, kind: 'medkit' });
     } else if (spec.kind === 'kitchen') {
-      const fzLocal = buildSubShell('Cold Freezer', 'Walk-In Sub-Zero', roomCenterZ, subLen, 0x06b6d4, 0xc7f2ff, mats.kitchenFloorMat);
-      // Steel cold storage shelving racks along north & south sides
+      const fzLocal = buildSubShell('Cold Freezer', 'Sub-Zero · Deep Room', roomCenterZ, subLen, 0x06b6d4, 0xc7f2ff, mats.kitchenFloorMat, true);
       for (const rz of [-subLen / 2 + 1.15, subLen / 2 - 1.15]) {
-        const shelf = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.55, 0.95), mats.kitchenSteelMat);
-        shelf.position.set(subDepth * 0.52, 1.275, rz);
+        const shelf = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.55, 0.95), mats.kitchenSteelMat);
+        shelf.position.set(subDepth * 0.5, 1.275, rz);
         fzLocal.add(shelf);
-        addWorldCollider(out, outerX, roomCenterZ, side, subDepth * 0.52, rz, 2.25, 0.55);
+        addWorldCollider(out, outerX, roomCenterZ, side, subDepth * 0.5, rz, 1.95, 0.55);
       }
-      // Chilled frost-strip curtains right above the inner doorway
       for (let i = -3; i <= 3; i++) {
         const strip = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 0.85), mats.glassMat);
         strip.rotation.y = Math.PI / 2;
         strip.position.set(0.28, ceilH - 1.55, i * 0.48);
         fzLocal.add(strip);
       }
-      out.extraPickups.push({ x: outerX + side * (subDepth * 0.55), z: roomCenterZ, kind: 'flare' });
+      out.extraPickups.push({ x: outerX + side * (subDepth * 0.45), z: roomCenterZ, kind: 'flare' });
+
+      // 3rd Layer: Meat Locker / Ration Vault behind Cold Freezer!
+      const lockLocal = buildDeepVault('Ration Vault', 'Deep Freezer Storage', roomCenterZ, 6.8, 0x38bdf8, 0xe0f8ff, mats.kitchenFloorMat);
+      const boxA = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.6, 2.0), mats.hazardMat);
+      boxA.position.set(vaultDepth - 1.35, 0.8, -1.6);
+      const boxB = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.6, 2.0), mats.steelMat);
+      boxB.position.set(vaultDepth - 1.35, 0.8, 1.6);
+      lockLocal.add(boxA, boxB);
+      addWorldCollider(out, subOuterX, roomCenterZ, side, vaultDepth - 1.35, -1.6, 0.85, 1.1);
+      addWorldCollider(out, subOuterX, roomCenterZ, side, vaultDepth - 1.35, 1.6, 0.85, 1.1);
+      out.extraPickups.push({ x: subOuterX + side * 2.8, z: roomCenterZ, kind: 'fuel' });
     } else if (spec.kind === 'medbay') {
-      const isoLocal = buildSubShell('Isolation Lab', 'Containment Pod', roomCenterZ, subLen, 0x38bdf8, 0xd4f4ff, mats.kitchenFloorMat);
-      buildCryoCapsule(isoLocal, mats, subDepth - 2.6, 0, Math.PI / 2);
-      addWorldCollider(out, outerX, roomCenterZ, side, subDepth - 2.6, 0, 1.55, 0.9);
-      const consoleBox = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 2.2), mats.darkRibMat);
-      consoleBox.position.set(2.4, 0.575, -subLen / 2 + 1.5);
-      const scr = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.55), mats.crtMat);
+      const isoLocal = buildSubShell('Isolation Lab', 'Containment · Inner Door', roomCenterZ, subLen, 0x38bdf8, 0xd4f4ff, mats.kitchenFloorMat, true);
+      const consoleBox = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 2.0), mats.darkRibMat);
+      consoleBox.position.set(2.4, 0.575, -subLen / 2 + 1.45);
+      const scr = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.52), mats.crtMat);
       scr.rotation.x = -0.35;
-      scr.position.set(2.4, 1.32, -subLen / 2 + 1.5);
+      scr.position.set(2.4, 1.32, -subLen / 2 + 1.45);
       isoLocal.add(consoleBox, scr);
-      addWorldCollider(out, outerX, roomCenterZ, side, 2.4, -subLen / 2 + 1.5, 0.65, 1.15);
+      addWorldCollider(out, outerX, roomCenterZ, side, 2.4, -subLen / 2 + 1.45, 0.65, 1.05);
       out.extraPickups.push({ x: outerX + side * 3.1, z: roomCenterZ + 1.6, kind: 'medkit' });
+
+      // 3rd Layer: Specimen Bio-Chamber behind Isolation Lab!
+      const bioLocal = buildDeepVault('Specimen Chamber', 'Sealed Bio-Vault', roomCenterZ, 7.0, 0x22d3ee, 0xcffafe, mats.roomFloorMat);
+      const podBase = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.2, 0.5, 14), mats.darkRibMat);
+      podBase.position.set(vaultDepth - 2.3, 0.25, 0);
+      const podGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 0.88, 3.0, 14), mats.glassMat);
+      podGlass.position.set(vaultDepth - 2.3, 1.95, 0);
+      const podCore = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.28, 1.8, 10), mats.greenGlowMat);
+      podCore.position.set(vaultDepth - 2.3, 1.8, 0);
+      bioLocal.add(podBase, podGlass, podCore);
+      addWorldCollider(out, subOuterX, roomCenterZ, side, vaultDepth - 2.3, 0, 1.2, 1.2);
+      out.extraPickups.push({ x: subOuterX + side * 1.9, z: roomCenterZ + 2.0, kind: 'flare' });
+    } else if (spec.kind === 'cargo' || spec.kind === 'cryo_hall' || spec.kind === 'reactor_room' || spec.kind === 'command') {
+      const subTitle =
+        spec.kind === 'cargo'
+          ? 'Freight Annex'
+          : spec.kind === 'cryo_hall'
+            ? 'Stasis Control'
+            : spec.kind === 'reactor_room'
+              ? 'Cooling Tunnel'
+              : 'Server Room';
+      const vaultTitle =
+        spec.kind === 'cargo'
+          ? 'Secret Cargo Vault'
+          : spec.kind === 'cryo_hall'
+            ? 'Deep Sleep Bay'
+            : spec.kind === 'reactor_room'
+              ? 'Core Control Booth'
+              : 'Black Box Archive';
+      const accent =
+        spec.kind === 'cargo'
+          ? 0xf59e0b
+          : spec.kind === 'cryo_hall'
+            ? 0x06b6d4
+            : spec.kind === 'reactor_room'
+              ? 0xef4444
+              : 0x10b981;
+      const midLocal = buildSubShell(subTitle, 'Inner Annex · Door', roomCenterZ, subLen, accent, 0xe2f0ff, mats.roomFloorMat, true);
+      for (const rz of [-subLen / 2 + 1.25, subLen / 2 - 1.25]) {
+        const rack = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.35, 1.05), mats.darkRibMat);
+        rack.position.set(subDepth * 0.5, 1.175, rz);
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(3.26, 0.1, 1.08), mats.amberGlowMat);
+        strip.position.set(subDepth * 0.5, 2.32, rz);
+        midLocal.add(rack, strip);
+        addWorldCollider(out, outerX, roomCenterZ, side, subDepth * 0.5, rz, 1.65, 0.62);
+      }
+
+      const vLocal = buildDeepVault(vaultTitle, 'Hidden Back Room', roomCenterZ, 6.8, accent, 0xfff0d6, mats.quartersFloorMat);
+      if (spec.kind === 'cryo_hall') {
+        buildCryoCapsule(vLocal, mats, vaultDepth - 2.3, 0, Math.PI / 2);
+        addWorldCollider(out, subOuterX, roomCenterZ, side, vaultDepth - 2.3, 0, 1.55, 0.9);
+      } else {
+        const consoleBox = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.85, 3.0), mats.steelMat);
+        consoleBox.position.set(vaultDepth - 1.25, 0.925, 0);
+        const glow = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.72, 2.4), mats.cyanGlowMat);
+        glow.position.set(vaultDepth - 1.85, 1.25, 0);
+        vLocal.add(consoleBox, glow);
+        addWorldCollider(out, subOuterX, roomCenterZ, side, vaultDepth - 1.25, 0, 0.7, 1.6);
+      }
+      out.extraPickups.push({ x: subOuterX + side * 2.4, z: roomCenterZ, kind: spec.kind === 'cargo' ? 'fuel' : 'medkit' });
+    } else if (spec.kind === 'crew_dorm') {
+      const halfL = subLen / 2 - 0.15;
+      // 2-Branching Sub-Suites -> each opens into its own 3rd-layer deep back room!
+      const zA = roomCenterZ - roomL * 0.24;
+      const zB = roomCenterZ + roomL * 0.24;
+      const wingA = buildSubShell('Bunk Wing A', 'Dorm · Inner Bath', zA, halfL, 0x10b981, 0xdcfce7, mats.quartersFloorMat, true);
+      buildLargeBed(wingA, mats, 3.6, -halfL / 2 + 1.8, 0);
+      addWorldCollider(out, outerX, zA, side, 3.6, -halfL / 2 + 1.8, 1.15, 1.45);
+      const backA = buildDeepVault('Crew Washroom', 'Deep Annex Room', zA, halfL - 0.2, 0x38bdf8, 0xdcf7ff, mats.kitchenFloorMat);
+      const sinkA = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.92, 2.2), mats.counterTopMat);
+      sinkA.position.set(vaultDepth - 1.0, 0.46, 0);
+      backA.add(sinkA);
+      addWorldCollider(out, subOuterX, zA, side, vaultDepth - 1.0, 0, 0.6, 1.2);
+
+      const wingB = buildSubShell('Rec Lounge', 'Lounge · Locker Room', zB, halfL, 0xf59e0b, 0xffeed0, mats.cafeteriaFloorMat, true);
+      const tblB = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.82, 1.4), mats.woodMat);
+      tblB.position.set(3.4, 0.41, 0);
+      wingB.add(tblB);
+      addWorldCollider(out, outerX, zB, side, 3.4, 0, 1.2, 0.8);
+      const backB = buildDeepVault('Gear Locker Bay', 'Deep Storage Room', zB, halfL - 0.2, 0xef4444, 0xffe0d0, mats.roomFloorMat);
+      const lockB = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.4, 3.2), mats.lockerMat);
+      lockB.position.set(vaultDepth - 1.0, 1.2, 0);
+      backB.add(lockB);
+      addWorldCollider(out, subOuterX, zB, side, vaultDepth - 1.0, 0, 0.6, 1.7);
+      out.extraPickups.push({ x: subOuterX + side * 2.7, z: zB, kind: 'flare' });
     }
   }
 }

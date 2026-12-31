@@ -2803,9 +2803,16 @@ export class AshenVillageEngine {
 
   private requestLockIfDesktop(): void {
     const isTouch = window.matchMedia('(pointer: coarse)').matches;
+    const ua = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+    if (ua && !ua.isActive) return;
     if (!isTouch && this.renderer.domElement.requestPointerLock) {
       try {
-        this.renderer.domElement.requestPointerLock();
+        const res = this.renderer.domElement.requestPointerLock() as unknown as Promise<void> | undefined;
+        if (res && typeof res.catch === 'function') {
+          res.catch(() => {
+            // ignore iframe / user-gesture restrictions
+          });
+        }
       } catch {
         // ignore iframe restrictions
       }

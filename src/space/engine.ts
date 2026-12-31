@@ -15,12 +15,20 @@ import {
 import { buildSpaceSuitRig, type SpaceSuitRig } from './spaceSuit';
 import { buildFlamethrowerRig, type FlamethrowerRig } from './flamethrowerRig';
 import { buildRpgRig, type RpgRig } from './rpgRig';
+import { buildPistolRig, type PistolRig } from './pistolRig';
+import { buildOpeningStorySet, type StorySceneSet } from './storyProps';
 import { createSpaceTextures, type SpaceTextures } from './textures';
 import {
   getStageConfig,
   TOTAL_STAGES,
   type StageConfig,
 } from './stages';
+import {
+  exportSaveToFile,
+  loadGameSave,
+  writeGameSave,
+  type GameSaveData,
+} from './saveSystem';
 import {
   SECTORS,
   SHIP_LENGTH_KM,
@@ -130,6 +138,8 @@ export class NostrumSpaceEngine {
   private suitRig!: SpaceSuitRig;
   private flamerRig!: FlamethrowerRig;
   private rpgRig!: RpgRig;
+  private pistolRig!: PistolRig;
+  private storySet: StorySceneSet | null = null;
   private alienRig!: XenomorphRig;
   private flashlight!: THREE.SpotLight;
   private flCone!: THREE.Mesh;
@@ -146,7 +156,14 @@ export class NostrumSpaceEngine {
   // Game State
   private phase: GamePhase = 'TITLE';
   private cameraMode: CameraMode = 'tpp';
-  private weapon: WeaponType = 'rpg';
+  private weapon: WeaponType = 'none';
+  private hasTorch = false;
+  private hasPistol = false;
+  private monstersActive = false;
+  private pistolAmmo = 24;
+  private pistolCooldown = 0;
+  private pistolRecoil = 0;
+  private pistolHits = 0;
   private rpgAmmo = 10;
   private rpgCooldown = 0;
   private rpgRecoil = 0;
@@ -170,7 +187,7 @@ export class NostrumSpaceEngine {
   private hiding = false;
   private hideReturnPos = new THREE.Vector3();
   private hideLockerYaw = 0;
-  private flashlightOn = true;
+  private flashlightOn = false;
   private trackerOpen = true;
   private transitOpen = false;
   private stagesOpen = false;
@@ -280,6 +297,10 @@ export class NostrumSpaceEngine {
   private boundMouseUp: () => void;
   private boundPointerLock: () => void;
   private boundContextLost: (e: Event) => void;
+  private boundPageHide: () => void;
+  private savedSummary: GameSaveData | null = null;
+  private autoSaveTimer = 0;
+  private lastSavedRoom = '';
 
   constructor(container: HTMLElement, onSnapshot: (snap: HudSnapshot) => void) {
     this.container = container;
@@ -399,6 +420,11 @@ export class NostrumSpaceEngine {
     this.rpgRig.group.visible = false;
     this.camera.add(this.rpgRig.group);
 
+    // First-Person Tactical 9mm Pistol Viewmodel!
+    this.pistolRig = buildPistolRig();
+    this.pistolRig.group.visible = false;
+    this.camera.add(this.pistolRig.group);
+
     // Dynamic blazing Gun Muzzle Flash Light (illuminates hero, hands & walls when firing!)
     this.muzzleFlashLight = new THREE.PointLight(0xffb347, 0, 20, 1.35);
     this.muzzleFlashLight.position.set(0.28, -0.15, -1.05);
@@ -509,6 +535,12 @@ export class NostrumSpaceEngine {
       this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
     };
     this.boundContextLost = (e: Event) => e.preventDefault();
+    this.boundPageHide = () => {
+      if (this.phase === 'PLAYING' || this.phase === 'PAUSED') {
+        this.saveGame(true);
+      }
+    };
+    this.savedSummary = loadGameSave();
 
     window.addEventListener('keydown', this.boundKeyDown);
     window.addEventListener('keyup', this.boundKeyUp);
@@ -516,6 +548,7 @@ export class NostrumSpaceEngine {
     this.renderer.domElement.addEventListener('mousedown', this.boundMouseDown);
     window.addEventListener('mouseup', this.boundMouseUp);
     document.addEventListener('pointerlockchange', this.boundPointerLock);
+    window.addEventListener('pagehide', this.boundPageHide);
     this.renderer.domElement.addEventListener('webglcontextlost', this.boundContextLost);
 
     this.resizeObs = new ResizeObserver(() => this.handleResize());
@@ -563,11 +596,11 @@ export class NostrumSpaceEngine {
 
   // ---- Public Controls ----
 
-  public startGame(): void {
-    this.startStage(this.currentStage);
+  public startGame(torchPickedUp = false): void {
+    this.startStage(this.currentStage, torchPickedUp);
   }
 
-  public startStage(stageNum: number): void {
+  public startStage(stageNum: number, torchPickedUp = false): void {
     this.audio.unlock();
     this.currentStage = THREE.MathUtils.clamp(Math.floor(stageNum), 1, TOTAL_STAGES);
     this.stageConfig = getStageConfig(this.currentStage);
@@ -588,14 +621,21 @@ export class NostrumSpaceEngine {
     this.rpgAmmo = 10;
     this.rpgCooldown = 0;
     this.rpgRecoil = 0;
-    this.weapon = 'rpg';
-    this.suitRig?.setWeapon('rpg');
+    this.hasTorch = torchPickedUp;
+    this.hasPistol = false;
+    this.monstersActive = false;
+    this.pistolAmmo = 24;
+    this.pistolCooldown = 0;
+    this.pistolRecoil = 0;
+    this.pistolHits = 0;
+    this.weapon = 'none';
+    this.suitRig?.setWeapon('none');
     this.flares = 3;
     this.medkits = 2;
     this.crouching = false;
     this.sprinting = false;
     this.hiding = false;
-    this.flashlightOn = true;
+    this.flashlightOn = torchPickedUp;
     this.trackerOpen = true;
     this.playTime = 0;
     this.damageFlash = 0;
@@ -672,14 +712,34 @@ export class NostrumSpaceEngine {
     this.pitch = 0;
     this.prevPitch = 0;
 
-    // Apply current 15-level Alien Species morph to lead + pack Aliens!
+    // Rebuild Opening Control Room Story Set (fallen crew bodies + blood pools + Torch + Pistol + Lockers!)
+    if (this.storySet) {
+      this.scene.remove(this.storySet.root);
+      this.storySet.dispose();
+      this.storySet = null;
+    }
+    this.storySet = buildOpeningStorySet(
+      this.playerPos.x,
+      this.playerPos.z,
+      this.currentSector.corridorHalfW,
+    );
+    if (torchPickedUp) {
+      const tp = this.storySet.torchPickup;
+      tp.collected = true;
+      tp.group.visible = false;
+      tp.beacon.visible = false;
+      tp.light.intensity = 0;
+    }
+    this.scene.add(this.storySet.root);
+
+    // Keep ALL Aliens completely dormant & hidden until player picks up the Pistol!
     const spec = this.stageConfig.species;
     this.alienRig.applySpecies(spec);
     this.alienState = 'STALKING';
     this.alienPos.set(0, 0, -78);
     this.alienTarget.set(0, 0, -34);
     this.alienRig.group.position.copy(this.alienPos);
-    this.alienRig.group.visible = true;
+    this.alienRig.group.visible = false;
     this.alienTimer = 10 + Math.random() * 5;
     this.alienStunTimer = 0;
 
@@ -687,43 +747,61 @@ export class NostrumSpaceEngine {
     for (let i = 0; i < this.extraAliens.length; i++) {
       const ex = this.extraAliens[i];
       ex.rig.applySpecies(spec);
-      const active = i < neededExtras;
-      ex.rig.group.visible = active;
+      ex.rig.group.visible = false;
       ex.state = 'STALKING';
       ex.stun = 0;
       ex.pos.set((i % 2 === 0 ? -2.2 : 2.2), 0, -96 - i * 34);
       ex.target.set(0, 0, -48 - i * 26);
       ex.rig.group.position.copy(ex.pos);
       ex.timer = 8 + i * 3;
+      void neededExtras;
     }
 
-    this.introTimer = 0;
-    this.introDoorOpened = false;
-    this.introDoorClosed = false;
+    // Open Safe Room door slightly so player can walk directly from Control Room toward the Pistol!
     const sd0 = this.currentSector.safeDoors[0];
     if (sd0) {
-      sd0.open = false;
-      sd0.openAmount = 0;
-      sd0.leftPanel.position.z = sd0.z - 1.2;
-      sd0.rightPanel.position.z = sd0.z + 1.2;
-      sd0.statusMat.color.setHex(0x22c55e);
-      this.phase = 'INTRO';
-      this.suitRig.group.visible = true;
-      this.flamerRig.group.visible = false;
-      this.rpgRig.group.visible = false;
-      this.flCone.visible = false;
-      this.emitHud(true);
-      return;
+      sd0.open = true;
+      sd0.openAmount = 1;
+      sd0.leftPanel.position.z = sd0.z - 1.2 - 2.15;
+      sd0.rightPanel.position.z = sd0.z + 1.2 + 2.15;
+      sd0.statusMat.color.setHex(0xef4444);
     }
 
     this.phase = 'PLAYING';
-    this.showStageStartNotice();
+    this.suitRig.group.visible = this.cameraMode === 'tpp';
+    this.flamerRig.group.visible = false;
+    this.rpgRig.group.visible = false;
+    this.pistolRig.group.visible = false;
+    this.flCone.visible = torchPickedUp;
+    if (torchPickedUp) {
+      this.pushNotice('Control Room — Red Alert! Torch ON hai, aage chalkar Pistol dhoondho.', 'warn');
+    } else {
+      this.pushNotice('Control Room — Andhera hai! Pehle Torch uthao, gun abhi nahi hai.', 'warn');
+    }
+    this.saveGame(true);
+    this.safeRequestPointerLock();
+    this.emitHud(true);
+  }
+
+  private safeRequestPointerLock(): void {
+    const el = this.renderer.domElement;
+    if (!el || typeof el.requestPointerLock !== 'function') return;
+    const isTouch =
+      typeof window !== 'undefined' &&
+      (window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
+    if (isTouch) return;
+    const ua = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+    if (ua && !ua.isActive) return;
     try {
-      this.renderer.domElement.requestPointerLock?.();
+      const res = el.requestPointerLock() as unknown as Promise<void> | undefined;
+      if (res && typeof res.catch === 'function') {
+        res.catch(() => {
+          // Ignore browser/iframe pointer lock denial when no gesture or sandboxed
+        });
+      }
     } catch {
       // mobile / iframe safe
     }
-    this.emitHud(true);
   }
 
   private showStageStartNotice(): void {
@@ -759,11 +837,7 @@ export class NostrumSpaceEngine {
     this.phase = 'PLAYING';
     this.showStageStartNotice();
     if (!autoComplete) {
-      try {
-        this.renderer.domElement.requestPointerLock?.();
-      } catch {
-        // mobile / iframe safe
-      }
+      this.safeRequestPointerLock();
     }
     this.emitHud(true);
   }
@@ -780,6 +854,7 @@ export class NostrumSpaceEngine {
 
   public togglePause(): void {
     if (this.phase === 'PLAYING') {
+      this.saveGame(true);
       this.phase = 'PAUSED';
       document.exitPointerLock?.();
       this.emitHud(true);
@@ -787,6 +862,173 @@ export class NostrumSpaceEngine {
       this.phase = 'PLAYING';
       this.emitHud(true);
     }
+  }
+
+  public saveGame(silent = false): GameSaveData | null {
+    if (!this.currentSector) return null;
+    const room = this.getCurrentRoomName();
+    const data: GameSaveData = {
+      version: 1,
+      savedAt: Date.now(),
+      stage: this.currentStage,
+      unlockedStage: this.unlockedStage,
+      sectorIndex: this.sectorIndex,
+      sectorName: this.currentSector.sector.name,
+      playerX: this.playerPos.x,
+      playerZ: this.playerPos.z,
+      yaw: this.yaw,
+      pitch: this.pitch,
+      hp: Math.round(this.hp),
+      oxygen: Math.round(this.oxygen),
+      battery: Math.round(this.battery),
+      fuel: Math.round(this.fuel),
+      flares: this.flares,
+      medkits: this.medkits,
+      collectedCodes: Array.from(this.collectedCodes),
+      hasTorch: this.hasTorch,
+      hasPistol: this.hasPistol,
+      monstersActive: this.monstersActive,
+      weapon: this.weapon,
+      pistolAmmo: this.pistolAmmo,
+      rpgAmmo: this.rpgAmmo,
+      elapsedSec: Math.floor(this.playTime),
+      currentRoom: room,
+      alienX: this.alienPos.x,
+      alienZ: this.alienPos.z,
+      alienState: this.alienState,
+    };
+    const ok = writeGameSave(data);
+    if (ok) {
+      this.savedSummary = data;
+      this.lastSavedRoom = room;
+      this.autoSaveTimer = 0;
+      if (!silent) {
+        this.pushNotice(`Game Saved · LV ${data.stage} (${room})`, 'good');
+        this.emitHud(true);
+      }
+      return data;
+    }
+    return null;
+  }
+
+  public exportSaveFile(): boolean {
+    const data =
+      this.phase === 'PLAYING' || this.phase === 'PAUSED'
+        ? this.saveGame(true)
+        : this.savedSummary ?? loadGameSave();
+    if (!data) {
+      this.pushNotice('Pehle game start karke save karein.', 'warn');
+      this.emitHud(true);
+      return false;
+    }
+    const ok = exportSaveToFile(data);
+    if (ok) {
+      this.pushNotice(`Save file downloaded (LV ${data.stage})!`, 'good');
+      this.emitHud(true);
+    }
+    return ok;
+  }
+
+  public continueGame(override?: GameSaveData): boolean {
+    const save = override ?? this.savedSummary ?? loadGameSave();
+    if (!save) return false;
+    this.savedSummary = save;
+    this.audio.unlock();
+    this.stagesOpen = false;
+    this.currentStage = THREE.MathUtils.clamp(Math.floor(save.stage), 1, TOTAL_STAGES);
+    this.unlockedStage = Math.max(this.unlockedStage, Math.floor(save.unlockedStage || save.stage));
+    this.stageConfig = getStageConfig(this.currentStage);
+    this.collectedCodes = new Set(save.collectedCodes ?? []);
+    this.loadSector(save.sectorIndex, save.playerZ);
+
+    this.playerPos.set(save.playerX, 0, save.playerZ);
+    this.yaw = save.yaw ?? 0;
+    this.prevYaw = this.yaw;
+    this.pitch = save.pitch ?? 0;
+    this.prevPitch = this.pitch;
+    this.hp = THREE.MathUtils.clamp(save.hp ?? 100, 10, 100);
+    this.oxygen = THREE.MathUtils.clamp(save.oxygen ?? 100, 10, 100);
+    this.battery = THREE.MathUtils.clamp(save.battery ?? 100, 0, 100);
+    this.fuel = THREE.MathUtils.clamp(save.fuel ?? 100, 0, 100);
+    this.flares = save.flares ?? 3;
+    this.medkits = save.medkits ?? 2;
+    this.hasTorch = Boolean(save.hasTorch);
+    this.hasPistol = Boolean(save.hasPistol);
+    this.monstersActive = Boolean(save.monstersActive);
+    this.weapon = this.hasPistol ? (save.weapon === 'none' ? 'pistol' : save.weapon) : 'none';
+    this.pistolAmmo = save.pistolAmmo ?? 24;
+    this.rpgAmmo = save.rpgAmmo ?? 10;
+    this.playTime = save.elapsedSec ?? 0;
+    this.flashlightOn = this.hasTorch;
+    this.hiding = false;
+    this.crouching = false;
+    this.sprinting = false;
+    this.damageFlash = 0;
+    this.tppCamDist = 2.48;
+    this.titleRimLight.visible = false;
+    this.suitRig?.setWeapon(this.weapon);
+    this.renderer.toneMappingExposure = this.stageConfig.species.exposure;
+
+    // Rebuild story props matching saved Torch/Pistol progress
+    if (this.storySet) {
+      this.scene.remove(this.storySet.root);
+      this.storySet.dispose();
+      this.storySet = null;
+    }
+    const sp = this.currentSector.safeSpawn;
+    this.storySet = buildOpeningStorySet(
+      sp ? sp.x : 0,
+      sp ? sp.z : -6,
+      this.currentSector.corridorHalfW,
+    );
+    if (this.hasTorch) {
+      const tp = this.storySet.torchPickup;
+      tp.collected = true;
+      tp.group.visible = false;
+      tp.beacon.visible = false;
+      tp.light.intensity = 0;
+    }
+    if (this.hasPistol) {
+      const pp = this.storySet.pistolPickup;
+      pp.collected = true;
+      pp.group.visible = false;
+      pp.beacon.visible = false;
+      pp.light.intensity = 0;
+    }
+    this.scene.add(this.storySet.root);
+
+    // Open Safe Room door so player can walk freely
+    const sd0 = this.currentSector.safeDoors[0];
+    if (sd0) {
+      sd0.open = true;
+      sd0.openAmount = 1;
+      sd0.leftPanel.position.z = sd0.z - 1.2 - 2.15;
+      sd0.rightPanel.position.z = sd0.z + 1.2 + 2.15;
+      sd0.statusMat.color.setHex(0xef4444);
+    }
+
+    // Restore Alien position/activity faithfully
+    const spec = this.stageConfig.species;
+    this.alienRig.applySpecies(spec);
+    if (this.monstersActive) {
+      this.alienState = save.alienState ?? 'STALKING';
+      this.alienPos.set(save.alienX ?? 0, 0, save.alienZ ?? this.playerPos.z - 28);
+      this.alienTarget.copy(this.playerPos);
+      this.alienRig.group.position.copy(this.alienPos);
+      this.alienRig.group.visible = true;
+    } else {
+      this.alienState = 'STALKING';
+      this.alienRig.group.visible = false;
+    }
+
+    this.phase = 'PLAYING';
+    this.suitRig.group.visible = this.cameraMode === 'tpp';
+    this.flCone.visible = this.flashlightOn;
+    this.lastSavedRoom = this.getCurrentRoomName();
+    this.pushNotice(`Continued LV ${this.currentStage} · ${this.lastSavedRoom}`, 'good');
+    this.safeRequestPointerLock();
+    this.emitHud(true);
+    return true;
   }
 
   public toggleCamera(): void {
@@ -797,6 +1039,11 @@ export class NostrumSpaceEngine {
 
   public toggleFlashlight(): void {
     this.audio.unlock();
+    if (!this.hasTorch) {
+      this.pushNotice('Pehle Control Room se Torch uthao!', 'warn');
+      this.emitHud(true);
+      return;
+    }
     this.flashlightOn = !this.flashlightOn;
     this.audio.flashlightClick();
     this.emitHud(true);
@@ -923,23 +1170,109 @@ export class NostrumSpaceEngine {
 
   public setWeapon(w: WeaponType): void {
     this.audio.unlock();
+    if (w !== 'none' && !this.hasPistol) {
+      this.pushNotice('Abhi gun nahi hai — aage chalkar Pistol dhoondho!', 'warn');
+      this.emitHud(true);
+      return;
+    }
     this.weapon = w;
     this.fireHeld = false;
     this.suitRig?.setWeapon(w);
-    this.audio.weaponSwitch(w === 'rpg');
+    if (w !== 'none') this.audio.weaponSwitch(w === 'rpg');
     this.pushNotice(
-      w === 'rpg' ? `RPG-7 Equipped (${this.rpgAmmo} Rockets)` : 'Flamethrower Equipped',
-      w === 'rpg' ? 'warn' : 'info',
+      w === 'pistol'
+        ? `Pistol Equipped (${this.pistolAmmo} Ammo)`
+        : w === 'rpg'
+          ? `RPG-7 Equipped (${this.rpgAmmo} Rockets)`
+          : w === 'flamer'
+            ? 'Flamethrower Equipped'
+            : 'Unarmed',
+      w === 'rpg' || w === 'pistol' ? 'warn' : 'info',
     );
     this.emitHud(true);
   }
 
   public toggleWeapon(): void {
-    this.setWeapon(this.weapon === 'rpg' ? 'flamer' : 'rpg');
+    if (!this.hasPistol) {
+      this.pushNotice('Abhi gun nahi hai — aage chalkar Pistol dhoondho!', 'warn');
+      this.emitHud(true);
+      return;
+    }
+    if (this.weapon === 'pistol') this.setWeapon('rpg');
+    else if (this.weapon === 'rpg') this.setWeapon('flamer');
+    else this.setWeapon('pistol');
+  }
+
+  public firePistol(): void {
+    if (this.phase !== 'PLAYING' || this.hiding || this.transitOpen || !this.hasPistol) return;
+    if (this.pistolCooldown > 0) return;
+    if (this.pistolAmmo <= 0) {
+      this.pushNotice('Pistol ammo khatam! Ammo/Fuel crate lein ya Locker me chhup jao.', 'warn');
+      return;
+    }
+    this.audio.unlock();
+    this.pistolAmmo -= 1;
+    this.pistolCooldown = 0.28;
+    this.pistolRecoil = 1.0;
+    this.muzzleFlashIntensity = 18;
+    this.shakeTime = Math.max(this.shakeTime, 0.14);
+    this.noiseLevel = Math.min(100, this.noiseLevel + 72);
+    this.audio.pistolFire();
+
+    // Hitscan check against awakened lead Alien & pack Aliens!
+    _forward.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+    const hitCheck = (ax: number, az: number): { hit: boolean; dist: number } => {
+      const dx = ax - this.playerPos.x;
+      const dz = az - this.playerPos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 30 || d < 0.2) return { hit: false, dist: d };
+      const dot = (dx * _forward.x + dz * _forward.z) / d;
+      return { hit: dot > 0.88, dist: d };
+    };
+
+    if (this.monstersActive) {
+      const lead = hitCheck(this.alienPos.x, this.alienPos.z);
+      if (lead.hit && this.alienState !== 'VENT_PATROL') {
+        this.pistolHits += 1;
+        this.alienStunTimer = 0.8;
+        this.alienPos.x += _forward.x * 2.4;
+        this.alienPos.z += _forward.z * 2.4;
+        this.audio.alienHiss(1.0);
+        if (this.pistolHits >= 3) {
+          this.pistolHits = 0;
+          this.alienState = 'RETREATING';
+          this.alienTimer = 9;
+          this.audio.alienShriek(0.95);
+          this.pushNotice('Direct Hit! Monster bhaga — jaldi aage badho ya Locker me chhupo!', 'good');
+        } else {
+          this.pushNotice('Pistol Shot Hit! Monster stunned!', 'warn');
+        }
+      }
+      for (const ex of this.extraAliens) {
+        if (!ex.rig.group.visible) continue;
+        const eh = hitCheck(ex.pos.x, ex.pos.z);
+        if (eh.hit) {
+          ex.stun = 0.8;
+          ex.pos.x += _forward.x * 2.0;
+          ex.pos.z += _forward.z * 2.0;
+          ex.state = 'RETREATING';
+          ex.timer = 8;
+        }
+      }
+    }
+    this.emitHud(true);
   }
 
   public triggerFlamer(held: boolean): void {
     this.audio.unlock();
+    if (!this.hasPistol || this.weapon === 'none') {
+      if (held) this.pushNotice('Abhi gun nahi hai — aage chalkar Pistol dhoondho!', 'warn');
+      return;
+    }
+    if (this.weapon === 'pistol') {
+      if (held) this.firePistol();
+      return;
+    }
     if (this.weapon === 'rpg') {
       if (held) this.fireRpg();
       return;
@@ -1434,9 +1767,26 @@ export class NostrumSpaceEngine {
       }
     }
 
-    // 4. Vented Hiding Lockers
-    for (const l of this.currentSector.lockers) {
-      if (Math.hypot(this.playerPos.x - l.x, this.playerPos.z - l.z) < 3.4) {
+    // 0. Story Pickups (Torch & Pistol!)
+    if (this.storySet) {
+      const tp = this.storySet.torchPickup;
+      if (!tp.collected && Math.hypot(this.playerPos.x - tp.x, this.playerPos.z - tp.z) < 3.0) {
+        this.collectTorch();
+        return;
+      }
+      const pp = this.storySet.pistolPickup;
+      if (!pp.collected && Math.hypot(this.playerPos.x - pp.x, this.playerPos.z - pp.z) < 3.0) {
+        this.collectPistol();
+        return;
+      }
+    }
+
+    // 4. Vented Hiding Lockers (sector + extra Control Room / corridor lockers!)
+    const allLockers = this.storySet
+      ? [...this.currentSector.lockers, ...this.storySet.lockers]
+      : this.currentSector.lockers;
+    for (const l of allLockers) {
+      if (Math.hypot(this.playerPos.x - l.x, this.playerPos.z - l.z) < 3.6) {
         this.hiding = true;
         this.hideReturnPos.copy(this.playerPos);
         this.hideLockerYaw = l.facingYaw;
@@ -1451,6 +1801,55 @@ export class NostrumSpaceEngine {
         return;
       }
     }
+  }
+
+  private collectTorch(): void {
+    if (!this.storySet || this.storySet.torchPickup.collected) return;
+    const tp = this.storySet.torchPickup;
+    tp.collected = true;
+    tp.group.visible = false;
+    tp.beacon.visible = false;
+    tp.light.intensity = 0;
+    this.hasTorch = true;
+    this.flashlightOn = true;
+    this.battery = 100;
+    this.audio.torchPickup();
+    this.audio.flashlightClick();
+    this.pushNotice('Torch mil gayi! Aage chalkar Pistol dhoondho — Monster abhi nahi hai.', 'good');
+    this.saveGame(true);
+    this.emitHud(true);
+  }
+
+  private collectPistol(): void {
+    if (!this.storySet || this.storySet.pistolPickup.collected) return;
+    const pp = this.storySet.pistolPickup;
+    pp.collected = true;
+    pp.group.visible = false;
+    pp.beacon.visible = false;
+    pp.light.intensity = 0;
+    this.hasPistol = true;
+    this.weapon = 'pistol';
+    this.pistolAmmo = 24;
+    this.suitRig?.setWeapon('pistol');
+    this.audio.pistolReload();
+
+    // Instant horror awakening: GUN UTHATE HI MONSTER AA GAYA!!
+    this.monstersActive = true;
+    this.alienState = 'HUNTING';
+    const spawnAheadZ = Math.max(this.currentSector.minZ + 12, this.playerPos.z - 22);
+    this.alienPos.set(0, 0, spawnAheadZ);
+    this.alienTarget.set(this.playerPos.x, 0, this.playerPos.z);
+    this.alienRig.group.position.copy(this.alienPos);
+    this.alienRig.group.visible = true;
+    this.alienTimer = 24;
+
+    this.audio.scareSting();
+    this.audio.alienShriek(1.0);
+    this.shakeTime = 0.85;
+    this.damageFlash = 0.36;
+    this.pushNotice('WARNING! MONSTER AA GAYA! Pistol chalao ya Locker [E] me chhupo!', 'danger');
+    this.saveGame(true);
+    this.emitHud(true);
   }
 
   private pushNotice(text: string, tone: HudSnapshot['noticeTone']): void {
@@ -1496,8 +1895,9 @@ export class NostrumSpaceEngine {
     else if (e.code === 'KeyL' || e.code === 'KeyF') this.toggleFlashlight();
     else if (e.code === 'KeyM') this.toggleTracker();
     else if (e.code === 'KeyV') this.toggleCamera();
-    else if (e.code === 'Digit1') this.setWeapon('flamer');
-    else if (e.code === 'Digit2') this.setWeapon('rpg');
+    else if (e.code === 'Digit1') this.setWeapon('pistol');
+    else if (e.code === 'Digit2') this.setWeapon('flamer');
+    else if (e.code === 'Digit3') this.setWeapon('rpg');
     else if (e.code === 'KeyR' || e.code === 'Tab') {
       e.preventDefault();
       this.toggleWeapon();
@@ -1507,7 +1907,11 @@ export class NostrumSpaceEngine {
     else if (e.code === 'KeyT') this.toggleTransitMenu();
     else if (e.code === 'Space' || e.code === 'KeyQ') {
       this.audio.unlock();
-      if (this.weapon === 'rpg') {
+      if (!this.hasPistol || this.weapon === 'none') {
+        this.pushNotice('Abhi gun nahi hai — aage chalkar Pistol dhoondho!', 'warn');
+      } else if (this.weapon === 'pistol') {
+        this.firePistol();
+      } else if (this.weapon === 'rpg') {
         this.fireRpg();
       } else {
         this.fireHeld = true;
@@ -1770,9 +2174,21 @@ export class NostrumSpaceEngine {
   private updateFlickerLights(): void {
     const alienDist = Math.hypot(this.alienPos.x - this.playerPos.x, this.alienPos.z - this.playerPos.z);
     const inSafe = this.isPlayerInSafeRoom();
-    const alertActive = this.phase === 'PLAYING' && !inSafe && (this.alienState === 'HUNTING' || alienDist < 17);
-    const baseColor = alertActive ? 0xef4444 : this.currentSector.sector.lightHex;
-    const sweep = alertActive ? 0.55 + Math.abs(Math.sin(this.elapsed * 4.2)) * 0.72 : 1.0;
+    const openingRedAlert = this.phase === 'PLAYING' && !this.monstersActive;
+    const alertActive =
+      openingRedAlert ||
+      (this.phase === 'PLAYING' && this.monstersActive && !inSafe && (this.alienState === 'HUNTING' || alienDist < 17));
+    const baseColor = alertActive ? 0xdc2626 : this.currentSector.sector.lightHex;
+    const sweep = alertActive
+      ? 0.42 + Math.abs(Math.sin(this.elapsed * (openingRedAlert ? 3.2 : 4.2))) * (openingRedAlert ? 0.85 : 0.72)
+      : 1.0;
+
+    // Keep the starting Control Room genuinely pitch dark with flashing red glow until Torch is picked up!
+    if (this.phase === 'PLAYING' && !this.hasTorch) {
+      this.hemiLight.intensity = 0.14;
+    } else if (this.phase === 'PLAYING') {
+      this.hemiLight.intensity = 0.42;
+    }
 
     const camX = this.camera.position.x;
     const camZ = this.camera.position.z;
@@ -1932,6 +2348,11 @@ export class NostrumSpaceEngine {
 
   private updateGameplay(dt: number): void {
     this.playTime += dt;
+    this.autoSaveTimer += dt;
+    const nowRoom = this.getCurrentRoomName();
+    if (this.autoSaveTimer >= 5.0 || (nowRoom !== this.lastSavedRoom && this.playTime > 2)) {
+      this.saveGame(true);
+    }
     if (this.noticeTimer > 0) {
       this.noticeTimer -= dt;
       if (this.noticeTimer <= 0) this.noticeText = null;
@@ -2063,6 +2484,7 @@ export class NostrumSpaceEngine {
             this.pushNotice(`Stage ${this.currentStage} Clear! Next Level Unlocked!`, 'good');
           }
           document.exitPointerLock?.();
+          this.saveGame(true);
           this.emitHud(true);
           return;
         } else if (p.kind === 'fuel') {
@@ -2079,7 +2501,32 @@ export class NostrumSpaceEngine {
       }
     }
 
-    // Update RPG Cooldown, Reload Audio Snap, Recoil, Muzzle Flash Light & Flying Rockets!
+    // Animate & auto-collect glowing Story Pickups (Torch in Control Room -> Pistol in corridor!)
+    if (this.storySet) {
+      const tp = this.storySet.torchPickup;
+      if (!tp.collected) {
+        tp.group.rotation.y += dt * 1.9;
+        tp.group.position.y = 0.92 + Math.sin(this.elapsed * 3.1) * 0.08;
+        tp.light.intensity = 4.6 + Math.sin(this.elapsed * 5.2) * 1.1;
+        if (Math.hypot(this.playerPos.x - tp.x, this.playerPos.z - tp.z) < 2.15) {
+          this.collectTorch();
+        }
+      }
+      const pp = this.storySet.pistolPickup;
+      if (!pp.collected) {
+        pp.group.rotation.y += dt * 2.1;
+        pp.group.position.y = 0.96 + Math.sin(this.elapsed * 3.6) * 0.09;
+        pp.light.intensity = 5.4 + Math.sin(this.elapsed * 6.0) * 1.4;
+        if (Math.hypot(this.playerPos.x - pp.x, this.playerPos.z - pp.z) < 2.2) {
+          this.collectPistol();
+        }
+      }
+    }
+
+    // Update Pistol & RPG Cooldown, Reload Audio Snap, Recoil, Muzzle Flash Light & Flying Rockets!
+    if (this.pistolCooldown > 0) this.pistolCooldown = Math.max(0, this.pistolCooldown - dt);
+    this.pistolRecoil = THREE.MathUtils.damp(this.pistolRecoil, 0, 14, dt);
+
     if (this.rpgCooldown > 0) {
       this.rpgCooldown = Math.max(0, this.rpgCooldown - dt);
       if (!this.rpgReloadPlayed && this.rpgCooldown < 0.36 && this.rpgAmmo > 0) {
@@ -2444,10 +2891,11 @@ export class NostrumSpaceEngine {
     _euler.set(this.pitch, this.yaw, 0, 'YXZ');
     this.camera.quaternion.setFromEuler(_euler);
 
-    // Update First-Person Weapon Viewmodel (Flamethrower OR RPG-7 Rocket Launcher!)
-    const showFppGun = !isTpp && !this.hiding && this.phase === 'PLAYING';
+    // Update First-Person Weapon Viewmodel (Pistol, Flamethrower, or RPG-7!)
+    const showFppGun = !isTpp && !this.hiding && this.phase === 'PLAYING' && this.hasPistol;
     this.flamerRig.group.visible = showFppGun && this.weapon === 'flamer';
     this.rpgRig.group.visible = showFppGun && this.weapon === 'rpg';
+    this.pistolRig.group.visible = showFppGun && this.weapon === 'pistol';
     const yawVel = (this.yaw - this.prevYaw) / Math.max(0.008, dt);
     const pitchVel = (this.pitch - this.prevPitch) / Math.max(0.008, dt);
     this.prevYaw = this.yaw;
@@ -2473,6 +2921,14 @@ export class NostrumSpaceEngine {
       recoil: this.rpgRecoil,
       hasAmmo: this.rpgAmmo > 0,
       reloadProgress: this.rpgCooldown > 0 ? 1 - this.rpgCooldown / 0.85 : 1,
+    });
+    this.pistolRig.update({
+      dt,
+      elapsed: this.elapsed,
+      moving,
+      sprinting: this.sprinting,
+      bobTime: this.bobTime,
+      recoil: this.pistolRecoil,
     });
 
     if (this.weapon === 'flamer' && this.fireHeld && !this.hiding && this.fuel > 0 && !this.transitOpen) {
@@ -2622,6 +3078,13 @@ export class NostrumSpaceEngine {
   }
 
   private updateAlienAI(dt: number): void {
+    // ZERO MONSTERS until player picks up the Pistol down the corridor!
+    if (!this.monstersActive) {
+      this.alienRig.group.visible = false;
+      for (const ex of this.extraAliens) ex.rig.group.visible = false;
+      return;
+    }
+
     const activeFlare = this.activeFlares[0];
     const targetX = activeFlare ? activeFlare.pos.x : this.playerPos.x;
     const targetZ = activeFlare ? activeFlare.pos.z : this.playerPos.z;
@@ -2848,8 +3311,21 @@ export class NostrumSpaceEngine {
         return d.open ? '[E] Close Blast Door' : '[E] Open Blast Door';
       }
     }
-    for (const l of this.currentSector.lockers) {
-      if (Math.hypot(this.playerPos.x - l.x, this.playerPos.z - l.z) < 3.4) {
+    if (this.storySet) {
+      const tp = this.storySet.torchPickup;
+      if (!tp.collected && Math.hypot(this.playerPos.x - tp.x, this.playerPos.z - tp.z) < 3.0) {
+        return '[E] Pick Up Torch';
+      }
+      const pp = this.storySet.pistolPickup;
+      if (!pp.collected && Math.hypot(this.playerPos.x - pp.x, this.playerPos.z - pp.z) < 3.0) {
+        return '[E] Pick Up Pistol';
+      }
+    }
+    const allLockers = this.storySet
+      ? [...this.currentSector.lockers, ...this.storySet.lockers]
+      : this.currentSector.lockers;
+    for (const l of allLockers) {
+      if (Math.hypot(this.playerPos.x - l.x, this.playerPos.z - l.z) < 3.6) {
         return '[E] Hide Inside Locker';
       }
     }
@@ -2857,6 +3333,20 @@ export class NostrumSpaceEngine {
   }
 
   private computeObjective(): { text: string; distM: number } {
+    if (!this.hasTorch && this.storySet && !this.storySet.torchPickup.collected) {
+      const tp = this.storySet.torchPickup;
+      return {
+        text: 'Torch uthao (Control Room)',
+        distM: Math.round(Math.hypot(this.playerPos.x - tp.x, this.playerPos.z - tp.z)),
+      };
+    }
+    if (!this.hasPistol && this.storySet && !this.storySet.pistolPickup.collected) {
+      const pp = this.storySet.pistolPickup;
+      return {
+        text: 'Aage chalkar Pistol dhoondho',
+        distM: Math.round(Math.hypot(this.playerPos.x - pp.x, this.playerPos.z - pp.z)),
+      };
+    }
     const codeId = `code_${this.currentSector.sector.id}`;
     if (!this.collectedCodes.has(codeId) && this.currentSector.codePos) {
       return {
@@ -2883,6 +3373,7 @@ export class NostrumSpaceEngine {
   }
 
   private computeTrackerBlips(): TrackerBlip[] {
+    if (!this.monstersActive) return [];
     const out: TrackerBlip[] = [];
     const cos = Math.cos(this.yaw);
     const sin = Math.sin(this.yaw);
@@ -3008,7 +3499,11 @@ export class NostrumSpaceEngine {
     const alienDistM = Math.round(Math.hypot(this.alienPos.x - this.playerPos.x, this.alienPos.z - this.playerPos.z));
     const obj = this.computeObjective();
     const inSafe = this.isPlayerInSafeRoom();
-    const alertActive = this.phase === 'PLAYING' && !inSafe && (this.alienState === 'HUNTING' || alienDistM < 17);
+    const alertActive =
+      this.phase === 'PLAYING' &&
+      this.monstersActive &&
+      !inSafe &&
+      (this.alienState === 'HUNTING' || alienDistM < 17);
     const blips = this.computeTrackerBlips();
     blips.sort((a, b) => a.distanceM - b.distanceM);
     const nearestBlip = blips[0] ?? null;
@@ -3077,6 +3572,15 @@ export class NostrumSpaceEngine {
       touchSensitivity: this.touchSensitivity,
       weapon: this.weapon,
       rpgAmmo: this.rpgAmmo,
+      pistolAmmo: this.pistolAmmo,
+      hasTorch: this.hasTorch,
+      hasPistol: this.hasPistol,
+      monstersActive: this.monstersActive,
+      hasSave: Boolean(this.savedSummary),
+      savedStage: this.savedSummary?.stage ?? 1,
+      savedRoom: this.savedSummary?.currentRoom ?? 'Control Room',
+      savedHp: this.savedSummary?.hp ?? 100,
+      savedAt: this.savedSummary?.savedAt ?? null,
     });
   }
 
@@ -3090,11 +3594,14 @@ export class NostrumSpaceEngine {
     this.renderer.domElement.removeEventListener('mousedown', this.boundMouseDown);
     window.removeEventListener('mouseup', this.boundMouseUp);
     document.removeEventListener('pointerlockchange', this.boundPointerLock);
+    window.removeEventListener('pagehide', this.boundPageHide);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.boundContextLost);
     this.resizeObs.disconnect();
     this.currentSector?.dispose();
+    this.storySet?.dispose();
     this.flamerRig?.dispose();
     this.rpgRig?.dispose();
+    this.pistolRig?.dispose();
     for (const p of this.flameParticles) p.mat.dispose();
     for (const sw of this.activeShockwaves) sw.mat.dispose();
     this.scorchGeo.dispose();
